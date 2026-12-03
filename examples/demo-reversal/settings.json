@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "verdicts": {
+    "pass": {
+      "label": "Pass",
+      "color": "#00A087",
+      "hint": "Out-of-sample IC > 0.03 and net spread > 0 after costs"
+    },
+    "promising": {
+      "label": "Promising",
+      "color": "#0072B5",
+      "hint": "Positive in sample, not yet tested out of sample"
+    },
+    "fail": {
+      "label": "Fail",
+      "color": "#E64B35"
+    },
+    "inconclusive": {
+      "label": "Inconclusive",
+      "color": "#7876B1",
+      "hint": "Sign or size flips across reasonable definitions"
+    },
+    "limited": {
+      "label": "Limited",
+      "color": "#E18727",
+      "hint": "Too few observations to judge"
+    }
+  },
+  "updated_at": "2026-12-03T23:10:00+08:00"
+}

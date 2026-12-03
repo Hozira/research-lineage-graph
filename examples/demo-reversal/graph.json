@@ -1,0 +1,361 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Short-term reversal · lineage",
+    "kicker": "Synthetic demo · not real results",
+    "question": "Does a 5-day reversal signal predict next-week returns in small caps after costs?",
+    "range": "2019-01 – 2026-10 · weekly rebalance",
+    "updated_at": "2026-12-03T21:58:00+08:00",
+    "active_node_id": "S2-vol",
+    "focus": "Does scaling by 20-day volatility keep the IC above 0.03 out of sample?"
+  },
+  "nodes": [
+    {
+      "id": "S0",
+      "parent": null,
+      "kind": "stage",
+      "generation": "S0",
+      "title": "Research question",
+      "tag": "5-day reversal",
+      "question": "Does a 5-day reversal signal predict next-week returns in small caps after costs?",
+      "state": "done",
+      "verdict": null,
+      "conclusion": "Baseline defined: rank by negative 5-day return, top quintile long, weekly rebalance, 30 bp round-trip cost.",
+      "facts": [
+        [
+          "Universe",
+          "smallest 500"
+        ],
+        [
+          "Weeks",
+          "402"
+        ]
+      ],
+      "evidence": [
+        {
+          "path": "protocol.md",
+          "note": "frozen before any test"
+        }
+      ],
+      "created_at": "2026-12-01T09:10:00+08:00",
+      "finished_at": "2026-12-01T09:40:00+08:00"
+    },
+    {
+      "id": "S1",
+      "parent": "S0",
+      "kind": "stage",
+      "generation": "S1",
+      "title": "Raw signal baseline",
+      "tag": "IC 0.041",
+      "question": "Is the raw signal strong enough to be worth refining?",
+      "state": "done",
+      "verdict": "promising",
+      "conclusion": "IC is positive in 6 of 8 years but turnover eats most of the spread after costs.",
+      "facts": [
+        [
+          "Mean IC",
+          "0.041"
+        ],
+        [
+          "IC t-stat",
+          "3.2"
+        ],
+        [
+          "Turnover / wk",
+          "68%"
+        ],
+        [
+          "Net spread",
+          "+0.9% / yr"
+        ]
+      ],
+      "checks": [
+        {
+          "title": "Weekly IC",
+          "subtitle": "HAC, 4 lags",
+          "metrics": [
+            [
+              "IC",
+              "0.041"
+            ],
+            [
+              "t_HAC",
+              "3.21"
+            ],
+            [
+              "p",
+              "0.001"
+            ]
+          ]
+        }
+      ],
+      "tables": [
+        {
+          "title": "IC by year",
+          "columns": [
+            "2019",
+            "2020",
+            "2021",
+            "2022",
+            "2023",
+            "2024",
+            "2025",
+            "2026"
+          ],
+          "rows": [
+            [
+              "0.05",
+              "0.03",
+              "-0.01",
+              "0.06",
+              "0.04",
+              "0.05",
+              "-0.02",
+              "0.06"
+            ]
+          ]
+        }
+      ],
+      "evidence": [
+        {
+          "path": "runs/s1/ic.csv"
+        },
+        {
+          "path": "runs/s1/summary.md"
+        },
+        {
+          "url": "https://example.org/reports/s1",
+          "label": "S1 report (link)"
+        }
+      ],
+      "created_at": "2026-12-01T09:40:00+08:00",
+      "started_at": "2026-12-01T09:45:00+08:00",
+      "finished_at": "2026-12-01T13:20:00+08:00"
+    },
+    {
+      "id": "S1-liq",
+      "parent": "S1",
+      "generation": "S1",
+      "title": "Exclude illiquid names",
+      "tag": "IC 0.012",
+      "state": "done",
+      "verdict": "fail",
+      "conclusion": "Most of the signal lives in the least liquid decile; removing it kills the IC.",
+      "facts": [
+        [
+          "Mean IC",
+          "0.012"
+        ],
+        [
+          "t_HAC",
+          "0.9"
+        ]
+      ],
+      "evidence": [
+        {
+          "path": "runs/s1_liq/ic.csv"
+        }
+      ],
+      "created_at": "2026-12-01T13:30:00+08:00",
+      "finished_at": "2026-12-01T15:00:00+08:00"
+    },
+    {
+      "id": "S1-ind",
+      "parent": "S1",
+      "generation": "S1",
+      "title": "Industry-neutral version",
+      "tag": "IC 0.036",
+      "state": "done",
+      "verdict": "pass",
+      "conclusion": "Neutralising by industry keeps most of the IC and halves the drawdown.",
+      "facts": [
+        [
+          "Mean IC",
+          "0.036"
+        ],
+        [
+          "Max DD",
+          "-11%"
+        ]
+      ],
+      "evidence": [
+        {
+          "path": "runs/s1_ind/ic.csv"
+        },
+        {
+          "path": "runs/s1_ind/nav.csv"
+        }
+      ],
+      "created_at": "2026-12-01T13:30:00+08:00",
+      "finished_at": "2026-12-01T16:10:00+08:00"
+    },
+    {
+      "id": "S1-news",
+      "parent": "S1",
+      "generation": "S1",
+      "title": "Filter by news days",
+      "state": "rejected",
+      "verdict": null,
+      "conclusion": "Rejected before running: no point-in-time news timestamps for the full sample.",
+      "created_at": "2026-12-01T13:30:00+08:00",
+      "updated_at": "2026-12-01T14:05:00+08:00"
+    },
+    {
+      "id": "S2",
+      "parent": "S1",
+      "kind": "stage",
+      "generation": "S2",
+      "title": "Cost-aware refinements",
+      "question": "Can we keep the IC while cutting turnover?",
+      "state": "running",
+      "verdict": null,
+      "progress_note": "2 of 4 directions running",
+      "created_at": "2026-12-02T10:00:00+08:00",
+      "started_at": "2026-12-02T10:05:00+08:00"
+    },
+    {
+      "id": "S2-vol",
+      "parent": "S2",
+      "generation": "S2",
+      "title": "Volatility-scaled reversal",
+      "question": "Does scaling by 20-day volatility keep the IC above 0.03 out of sample?",
+      "state": "running",
+      "verdict": null,
+      "progress_note": "Walk-forward fold 5 / 8",
+      "evidence": [
+        {
+          "path": "runs/s2_vol/folds.csv",
+          "note": "partial"
+        }
+      ],
+      "created_at": "2026-12-03T20:30:00+08:00",
+      "started_at": "2026-12-03T20:41:00+08:00"
+    },
+    {
+      "id": "S2-band",
+      "parent": "S2",
+      "generation": "S2",
+      "title": "Rebalance band 20%",
+      "tag": "turnover 31%",
+      "state": "done",
+      "verdict": "inconclusive",
+      "conclusion": "Turnover halves, but the net result flips sign between 15% and 25% bands.",
+      "facts": [
+        [
+          "Turnover / wk",
+          "31%"
+        ],
+        [
+          "Net spread",
+          "+2.1% / yr"
+        ]
+      ],
+      "evidence": [
+        {
+          "path": "runs/s2_band/band_grid.csv"
+        }
+      ],
+      "created_at": "2026-12-02T10:10:00+08:00",
+      "finished_at": "2026-12-02T17:30:00+08:00",
+      "checks": [
+        {
+          "title": "Band sensitivity",
+          "subtitle": "15% / 20% / 25% bands",
+          "metrics": [
+            [
+              "15% net",
+              "-0.4% / yr"
+            ],
+            [
+              "20% net",
+              "+2.1% / yr"
+            ],
+            [
+              "25% net",
+              "+0.8% / yr"
+            ],
+            [
+              "Turnover @20%",
+              "31%"
+            ],
+            [
+              "Weeks",
+              "402"
+            ]
+          ],
+          "text": "The sign flips between 15% and 25%, so the 20% result is not robust.\nNext: check whether one or two years drive it.",
+          "evidence": [
+            {
+              "path": "runs/s2_band/band_grid.csv",
+              "label": "band_grid.csv"
+            },
+            {
+              "url": "https://example.org/notes/band-sensitivity",
+              "label": "design note"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2-hold2",
+      "parent": "S2",
+      "generation": "S2",
+      "title": "Two-week holding period",
+      "state": "blocked",
+      "verdict": null,
+      "progress_note": "Needs a decision: overlapping portfolios or skip-week?",
+      "created_at": "2026-12-02T10:10:00+08:00",
+      "updated_at": "2026-12-03T11:00:00+08:00"
+    },
+    {
+      "id": "S2-combo",
+      "parent": "S2",
+      "generation": "S2",
+      "title": "Combine with low-turnover value",
+      "state": "queued",
+      "verdict": null,
+      "question": "Does a 70/30 blend with a slow value factor cut turnover without losing IC?",
+      "created_at": "2026-12-03T21:00:00+08:00"
+    }
+  ],
+  "edges": [
+    {
+      "source": "S1-ind",
+      "target": "S2-vol",
+      "kind": "followup"
+    },
+    {
+      "source": "S1-liq",
+      "target": "S2-band",
+      "kind": "related"
+    }
+  ],
+  "log": [
+    {
+      "ts": "2026-12-02T17:30:00+08:00",
+      "node_id": "S2-band",
+      "text": "Band grid done: sign flips across bands, marked inconclusive."
+    },
+    {
+      "ts": "2026-12-03T11:00:00+08:00",
+      "node_id": "S2-hold2",
+      "text": "Blocked: holding-period construction needs a decision."
+    },
+    {
+      "ts": "2026-12-03T20:41:00+08:00",
+      "node_id": "S2-vol",
+      "text": "Started walk-forward, 8 folds."
+    },
+    {
+      "ts": "2026-12-03T21:00:00+08:00",
+      "node_id": "S2-combo",
+      "text": "Added from user request."
+    },
+    {
+      "ts": "2026-12-03T21:58:00+08:00",
+      "node_id": "S2-vol",
+      "text": "Fold 5 / 8 done."
+    }
+  ]
+}

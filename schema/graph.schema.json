@@ -1,0 +1,427 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/research-lineage-graph/schema/graph.schema.json",
+  "title": "Research lineage graph",
+  "description": "Written only by the agent. The viewer reads it and never writes it. User marks live in marks.json.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "meta",
+    "nodes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "meta": {
+      "type": "object",
+      "required": [
+        "title",
+        "updated_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Topic title shown as the page heading."
+        },
+        "kicker": {
+          "type": "string",
+          "description": "Small line above the title, e.g. instrument codes."
+        },
+        "question": {
+          "type": "string",
+          "description": "The topic's root research question."
+        },
+        "range": {
+          "type": "string",
+          "description": "Free text, e.g. sample period."
+        },
+        "updated_at": {
+          "$ref": "#/$defs/ts",
+          "description": "Agent heartbeat: bump on every write."
+        },
+        "active_node_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Node the agent is working on now."
+        },
+        "focus": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One line: the question the agent is answering right now."
+        }
+      }
+    },
+    "verdicts": {
+      "type": "object",
+      "description": "Optional verdict vocabulary set by the agent. Replaced as a whole by settings.json verdicts when that file has any; omit both to use the defaults (pass, promising, fail, inconclusive, limited).",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "Base colour; the viewer keeps the hue and adjusts lightness per theme."
+          },
+          "hint": {
+            "type": "string",
+            "description": "Optional rule for when to use this verdict, e.g. 'out-of-sample IC > 0.03'. The agent should follow it."
+          },
+          "tone": {
+            "enum": [
+              "positive",
+              "promising",
+              "negative",
+              "warning",
+              "mixed",
+              "neutral"
+            ],
+            "description": "Legacy alternative to color."
+          }
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/node"
+      }
+    },
+    "edges": {
+      "type": "array",
+      "description": "Extra edges beyond parent links (parent links are implied by node.parent).",
+      "items": {
+        "type": "object",
+        "required": [
+          "source",
+          "target"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "followup",
+              "related"
+            ],
+            "default": "followup"
+          }
+        }
+      }
+    },
+    "log": {
+      "type": "array",
+      "description": "Recent activity, newest last. Keep at most ~50 entries.",
+      "items": {
+        "type": "object",
+        "required": [
+          "ts",
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ts": {
+            "$ref": "#/$defs/ts"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "ts": {
+      "type": "string",
+      "description": "ISO 8601 with offset, e.g. 2026-12-03T21:05:00+08:00"
+    },
+    "pairs": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "state"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Primary parent. null for a root."
+        },
+        "kind": {
+          "enum": [
+            "stage",
+            "branch"
+          ],
+          "default": "branch",
+          "description": "stage = milestone on the main line; branch = one direction tried."
+        },
+        "generation": {
+          "type": "string",
+          "description": "Optional grouping label, e.g. G1."
+        },
+        "title": {
+          "type": "string"
+        },
+        "label": {
+          "description": "Optional short text inside the bubble, one string or up to 3 lines. Falls back to title.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 3
+            }
+          ]
+        },
+        "tag": {
+          "type": "string",
+          "description": "Short note under the label inside the bubble, e.g. n=131."
+        },
+        "question": {
+          "type": "string",
+          "description": "What this node tries to answer."
+        },
+        "description": {
+          "type": "string",
+          "description": "How it is tested."
+        },
+        "scope": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "running",
+            "blocked",
+            "done",
+            "rejected"
+          ]
+        },
+        "verdict": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Key of the verdict vocabulary. Set only when state is done."
+        },
+        "progress_note": {
+          "type": "string",
+          "description": "One line while running or blocked."
+        },
+        "conclusion": {
+          "type": "string"
+        },
+        "facts": {
+          "$ref": "#/$defs/pairs"
+        },
+        "checks": {
+          "type": "array",
+          "description": "Verification evidence written by the agent. No fixed shape or length: any number of checks, each with any number of metrics, free text, and links.",
+          "items": {
+            "type": "object",
+            "required": [
+              "title"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "metrics": {
+                "$ref": "#/$defs/pairs"
+              },
+              "text": {
+                "type": "string",
+                "description": "Free-form explanation; line breaks are kept."
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/evidence"
+                }
+              },
+              "note": {
+                "type": "string"
+              },
+              "raw": {
+                "type": "object",
+                "description": "Optional machine values; not rendered."
+              }
+            }
+          }
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "title",
+              "columns",
+              "rows"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "number",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "description": "Shown as hyperlinks. The viewer always adds a '+ evidence link' placeholder that opens a need_evidence mark.",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "created_by": {
+          "enum": [
+            "agent",
+            "user"
+          ],
+          "default": "agent"
+        },
+        "created_at": {
+          "$ref": "#/$defs/ts"
+        },
+        "started_at": {
+          "$ref": "#/$defs/ts"
+        },
+        "finished_at": {
+          "$ref": "#/$defs/ts"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/ts"
+        },
+        "pin": {
+          "type": "object",
+          "description": "Optional manual position override in layout units.",
+          "required": [
+            "x",
+            "y"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "required": [
+            "url"
+          ]
+        }
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Link text. Defaults to path or url."
+        },
+        "path": {
+          "type": "string",
+          "description": "File relative to the graph folder (opened through the folder grant), or an absolute path."
+        },
+        "url": {
+          "type": "string",
+          "description": "http(s) or file:// link."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

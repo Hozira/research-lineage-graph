@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/research-lineage-graph/schema/marks.schema.json",
+  "title": "Research lineage marks",
+  "description": "User marks on graph nodes. The viewer creates marks and may edit or delete them only while status is open; the agent scans open marks each round, does the work, and closes a mark by setting status, reply, result_node_id and done_at. Both re-read the file right before writing and change only their own fields.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "marks"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "marks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "created_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "mk-<base36 time>-<random>"
+          },
+          "kind": {
+            "enum": [
+              "iterate",
+              "expand",
+              "need_evidence",
+              "ask",
+              "reject",
+              "add_node"
+            ],
+            "description": "iterate: carry node_id into the next round. add_node: new direction under node_id."
+          },
+          "node_id": {
+            "type": "string",
+            "description": "Node the mark is on. add_node: the parent."
+          },
+          "derive_from": {
+            "type": "string",
+            "description": "add_node / iterate: node the new direction inherits from (a follow-up edge). Defaults to the node the mark was made on."
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "done",
+              "declined"
+            ],
+            "description": "Page writes open; only the agent sets done / declined."
+          },
+          "reply": {
+            "type": "string",
+            "description": "Agent's answer or what it did."
+          },
+          "result_node_id": {
+            "type": "string",
+            "description": "Node the agent created for add_node / iterate / expand."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "done_at": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

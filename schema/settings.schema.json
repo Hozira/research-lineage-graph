@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/research-lineage-graph/schema/settings.schema.json",
+  "title": "Research lineage settings",
+  "description": "Written only by the viewer's settings dialog. The agent reads it and never writes it. verdicts here is the whole vocabulary: keys are stable ids (renaming changes only label).",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "verdicts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "verdicts": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "Base colour; the viewer keeps the hue and adjusts lightness per theme."
+          },
+          "hint": {
+            "type": "string",
+            "description": "Optional rule for when to use this verdict, e.g. 'out-of-sample IC > 0.03'. The agent should follow it."
+          },
+          "tone": {
+            "enum": [
+              "positive",
+              "promising",
+              "negative",
+              "warning",
+              "mixed",
+              "neutral"
+            ],
+            "description": "Legacy alternative to color."
+          }
+        }
+      }
+    },
+    "updated_at": {
+      "type": "string"
+    }
+  }
+}
