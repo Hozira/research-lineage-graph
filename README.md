@@ -40,7 +40,7 @@
 | Firefox、Safari | 只读（打开或拖入 JSON 文件）；标记会复制成文本，粘贴给 agent |
 | 任意浏览器，经 http 加 `?src=` | 只读，自动刷新 |
 
-「导出快照」会生成一个内嵌数据的独立 HTML。☾ / ☀ 按钮切换浅色 / 深色，默认跟随系统。只读模式下，设置保存在本浏览器，也可以下载 settings.json 放进课题目录。
+「导出快照」会生成一个内嵌数据的独立 HTML。☾ / ☀ 按钮切换浅色 / 深色，默认跟随系统。通过 URL 查看时，浏览器按图谱地址保存自定义设置。「恢复源设置」会重新采用课题当前的设置。拖入文件或打开快照时，修改仅对本次查看生效，可下载 `settings.json` 保留。
 
 ## 数据
 
@@ -98,7 +98,7 @@ Without an agent: open the [Live Demo](https://hozira.github.io/research-lineage
 | Firefox, Safari | read-only (open or drop the JSON files); marks are copied as text to paste to the agent |
 | any, via `?src=` over http | read-only, auto-refresh |
 
-Export snapshot saves a self-contained HTML with the data embedded. The ☾ / ☀ button switches light / dark (default follows the system). In read-only modes settings are kept in the browser and can be downloaded as settings.json. The viewer's interface is in Chinese.
+Export snapshot saves a self-contained HTML with the data embedded. The ☾ / ☀ button switches light / dark (default follows the system). The browser saves overrides per graph URL. Choose “恢复源设置” to use the latest source settings. Edits to imported files and snapshots last for the current view and can be downloaded as `settings.json`. The viewer's interface is in Chinese.
 
 ### Data
 

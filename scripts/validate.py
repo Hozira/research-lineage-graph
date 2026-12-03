@@ -76,17 +76,32 @@ def check_topic(folder, validators):
 def check_skill(validators):
     text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
     blocks = re.findall(r"^```json[ \t]*\n(.*?)^```[ \t]*$", text, re.MULTILINE | re.DOTALL)
-    # The skill gives an initial graph, its marks file, and a fragment of one node.
-    if len(blocks) != 3:
+    graph = None
+    marks_examples, fragments = [], []
+    for i, block in enumerate(blocks, 1):
+        source = f"SKILL.md JSON block {i}"
+        doc = read_json(block, source)
+        if not isinstance(doc, dict):
+            raise ValueError(f"{source}: expected an object")
+        if "nodes" in doc:
+            validate(doc, validators["graph"], source)
+            check_references(doc, [], source)
+            if graph is None:
+                graph = doc
+        elif "marks" in doc:
+            validate(doc, validators["marks"], source)
+            marks_examples.append((doc["marks"], source))
+        elif "verdicts" in doc:
+            validate(doc, validators["settings"], source)
+        else:
+            fragments.append((doc, source))
+    if graph is None or not marks_examples or not fragments:
         raise ValueError("SKILL.md: expected JSON examples for graph, marks and node fields")
-    graph, marks, fields = [read_json(block, f"SKILL.md JSON block {i}") for i, block in enumerate(blocks, 1)]
-    validate(graph, validators["graph"], "SKILL.md graph")
-    validate(marks, validators["marks"], "SKILL.md marks")
-    check_references(graph, marks["marks"], "SKILL.md")
-    if not isinstance(fields, dict):
-        raise ValueError("SKILL.md: node fields must be an object")
-    node = {"id": "example", "title": "Example", "state": "queued", **fields}
-    validate({**graph, "nodes": [node]}, validators["graph"], "SKILL.md node fields")
+    for marks, source in marks_examples:
+        check_references(graph, marks, source)
+    for fields, source in fragments:
+        node = {"id": "example", "title": "Example", "state": "queued", **fields}
+        validate({**graph, "nodes": [node]}, validators["graph"], source)
 
 
 def main():
@@ -106,7 +121,8 @@ def main():
         check_topic(args.topic, validators)
     else:
         examples = ROOT / "examples"
-        folders = {p.parent for p in examples.rglob("*.json") if p.name in {f"{kind}.json" for kind in KINDS}}
+        names = {f"{kind}.json" for kind in KINDS}
+        folders = {p.parent for p in examples.rglob("*.json") if p.name in names}
         if not folders:
             raise ValueError("examples/: no topic files found")
         for folder in sorted(folders):
