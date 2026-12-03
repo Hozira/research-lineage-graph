@@ -53,6 +53,7 @@
 
 ## 限制
 
+- 同一课题目录由一个页面和一个按回合工作的 agent 协作。写前重读能降低覆盖风险，多标签页或多个 agent 同时写入仍可能丢失改动。
 - agent 按回合工作，不是常驻进程，标记要等到它下一轮扫描时才会处理。页面会显示每条标记的状态；进行中的课题超过 20 分钟没更新时，页面会提示。
 - 在 `file://` 下，Chrome 重启后可能要重新授权文件夹，点一下就能恢复。
 - 页面经 http 打开时，浏览器会拦截 `file:///` 证据链接；本地文件夹模式下的相对路径不受影响。
@@ -106,6 +107,7 @@ Export snapshot saves a self-contained HTML with the data embedded. The ☾ / �
 
 ### Limits
 
+- Use one viewer tab and one turn-based agent per topic folder. Re-reading before a write reduces the chance of losing edits. Simultaneous writes from additional tabs or agents can still overwrite each other.
 - The agent is turn-based, not a daemon: marks wait until its next round. The page shows each mark's status and warns when a running topic has not been updated for 20 minutes.
 - On `file://`, Chrome may ask again for folder access after a restart; one click restores it.
 - Over http, browsers block `file:///` evidence links; relative paths in folder mode are unaffected.
