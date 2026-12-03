@@ -1,0 +1,12 @@
+name: Validate research data
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check schemas, examples and skill snippets
+        run: /usr/bin/python3 scripts/validate.py

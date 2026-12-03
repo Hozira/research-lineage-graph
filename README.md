@@ -44,6 +44,8 @@
 
 ## 数据
 
+开发校验使用 Python 和 `jsonschema` 4.x。在仓库根目录运行 `python scripts/validate.py` 检查 Schema、示例和 Skill 中的 JSON；加上课题目录参数即可检查自己的文件。
+
 - [schema/graph.schema.json](schema/graph.schema.json)：节点有两个维度。
   - 生命周期 `state`：queued、running、blocked、done、rejected；
   - 结论 `verdict`：默认是 pass、promising、fail、inconclusive、limited，课题可以自定义。
@@ -99,6 +101,8 @@ Without an agent: open the [Live Demo](https://hozira.github.io/research-lineage
 Export snapshot saves a self-contained HTML with the data embedded. The ☾ / ☀ button switches light / dark (default follows the system). In read-only modes settings are kept in the browser and can be downloaded as settings.json. The viewer's interface is in Chinese.
 
 ### Data
+
+With Python and `jsonschema` 4.x, run `python scripts/validate.py` from the repository root to check the schemas, examples and JSON in the skill. Pass a topic folder as an argument to check its files and node references.
 
 - [schema/graph.schema.json](schema/graph.schema.json): nodes with a lifecycle `state` (queued, running, blocked, done, rejected) and an outcome `verdict` (default: pass, promising, fail, inconclusive, limited; topics can define their own).
 - [schema/settings.schema.json](schema/settings.schema.json): the verdict vocabulary (label, colour, rule). Keys are stable; renaming changes only the label.
