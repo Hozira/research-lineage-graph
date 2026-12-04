@@ -40,9 +40,11 @@
 | Firefox、Safari | 只读（打开或拖入 JSON 文件）；标记会复制成文本，粘贴给 agent |
 | 任意浏览器，经 http 加 `?src=` | 只读，自动刷新 |
 
-「导出快照」会生成一个内嵌数据的独立 HTML。☾ / ☀ 按钮切换浅色 / 深色，默认跟随系统。只读模式下，设置保存在本浏览器，也可以下载 settings.json 放进课题目录。
+「导出快照」会生成一个内嵌数据的独立 HTML。☾ / ☀ 按钮切换浅色 / 深色，默认跟随系统。通过 URL 查看时，浏览器按图谱地址保存自定义设置。「恢复源设置」会重新采用课题当前的设置。拖入文件或打开快照时，修改仅对本次查看生效，可下载 `settings.json` 保留。
 
 ## 数据
+
+开发校验使用 Python 和 `jsonschema` 4.x。在仓库根目录运行 `python scripts/validate.py` 检查 Schema、示例和 Skill 中的 JSON；加上课题目录参数即可检查自己的文件。
 
 - [schema/graph.schema.json](schema/graph.schema.json)：节点有两个维度。
   - 生命周期 `state`：queued、running、blocked、done、rejected；
@@ -53,6 +55,7 @@
 
 ## 限制
 
+- 同一课题目录由一个页面和一个按回合工作的 agent 协作。写前重读能降低覆盖风险，多标签页或多个 agent 同时写入仍可能丢失改动。
 - agent 按回合工作，不是常驻进程，标记要等到它下一轮扫描时才会处理。页面会显示每条标记的状态；进行中的课题超过 20 分钟没更新时，页面会提示。
 - 在 `file://` 下，Chrome 重启后可能要重新授权文件夹，点一下就能恢复。
 - 页面经 http 打开时，浏览器会拦截 `file:///` 证据链接；本地文件夹模式下的相对路径不受影响。
@@ -95,9 +98,11 @@ Without an agent: open the [Live Demo](https://hozira.github.io/research-lineage
 | Firefox, Safari | read-only (open or drop the JSON files); marks are copied as text to paste to the agent |
 | any, via `?src=` over http | read-only, auto-refresh |
 
-Export snapshot saves a self-contained HTML with the data embedded. The ☾ / ☀ button switches light / dark (default follows the system). In read-only modes settings are kept in the browser and can be downloaded as settings.json. The viewer's interface is in Chinese.
+Export snapshot saves a self-contained HTML with the data embedded. The ☾ / ☀ button switches light / dark (default follows the system). The browser saves overrides per graph URL. Choose “恢复源设置” to use the latest source settings. Edits to imported files and snapshots last for the current view and can be downloaded as `settings.json`. The viewer's interface is in Chinese.
 
 ### Data
+
+With Python and `jsonschema` 4.x, run `python scripts/validate.py` from the repository root to check the schemas, examples and JSON in the skill. Pass a topic folder as an argument to check its files and node references.
 
 - [schema/graph.schema.json](schema/graph.schema.json): nodes with a lifecycle `state` (queued, running, blocked, done, rejected) and an outcome `verdict` (default: pass, promising, fail, inconclusive, limited; topics can define their own).
 - [schema/settings.schema.json](schema/settings.schema.json): the verdict vocabulary (label, colour, rule). Keys are stable; renaming changes only the label.
@@ -106,6 +111,7 @@ Export snapshot saves a self-contained HTML with the data embedded. The ☾ / �
 
 ### Limits
 
+- Use one viewer tab and one turn-based agent per topic folder. Re-reading before a write reduces the chance of losing edits. Simultaneous writes from additional tabs or agents can still overwrite each other.
 - The agent is turn-based, not a daemon: marks wait until its next round. The page shows each mark's status and warns when a running topic has not been updated for 20 minutes.
 - On `file://`, Chrome may ask again for folder access after a restart; one click restores it.
 - Over http, browsers block `file:///` evidence links; relative paths in folder mode are unaffected.

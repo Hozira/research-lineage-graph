@@ -117,6 +117,7 @@ Before creating nodes for `add_node`, `iterate` or `expand`, check the graph for
 - Write UTF-8 with a standard JSON serializer (in Python, `json.dumps(doc, ensure_ascii=False, allow_nan=False)`). JSON excludes comments, trailing commas, NaN and Infinity.
 - For both `graph.json` and `marks.json`, write a temporary file in the same directory and rename it over the target when supported. This workflow assumes one page and one turn-based agent. Re-reading before a write reduces the chance of overwriting a recent edit.
 - Keep large tables out: link the file in `evidence` and put only the numbers that decide the verdict in `facts` and `checks`.
+- When the repository is available, run `python scripts/validate.py path/to/topic` from its root to check a topic's files and node references.
 
 ## Viewer
 

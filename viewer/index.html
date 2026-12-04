@@ -239,7 +239,7 @@ a.link.placeholder:hover { color:var(--accent); border-color:var(--accent); text
 .composer { display:flex; flex-direction:column; gap:8px }
 .composer .c-title { font-weight:650; font-size:12.5px }
 .composer label { font-size:11.5px; color:var(--muted); display:flex; flex-direction:column; gap:4px }
-.composer input,.composer textarea,.composer select { padding:7px 9px; border-radius:8px; border:1px solid var(--line-strong); background:var(--glass-strong); font-size:13px; width:100% }
+.composer input,.composer textarea,.composer select,#copy-value { padding:7px 9px; border-radius:8px; border:1px solid var(--line-strong); background:var(--glass-strong); font-size:13px; width:100% }
 .composer textarea { min-height:68px; resize:vertical }
 .composer .fixed { font-size:12.5px; padding:6px 9px; border-radius:8px; background:var(--sunken) }
 .composer .row { justify-content:flex-end }
@@ -356,11 +356,48 @@ dialog::backdrop { background:rgba(15,23,42,.35); backdrop-filter:blur(2px) }
   </div>
 </div>
 <dialog id="settings"></dialog>
+<dialog id="copy-dialog" aria-labelledby="copy-heading">
+  <form method="dialog" class="dlg">
+    <div class="dlg-h"><h2 id="copy-heading">请手动复制</h2><p id="copy-reason"></p></div>
+    <div class="dlg-b"><textarea id="copy-value" aria-label="待复制内容" rows="5" readonly></textarea></div>
+    <div class="dlg-f"><button class="btn" type="submit">关闭</button></div>
+  </form>
+</dialog>
 <div class="toast" id="toast" role="status"></div>
 
 <!-- Snapshot slot: export fills this with {"graph":…, "marks":…, "settings":…}. Leave empty in the template. -->
 <script id="graph-data" type="application/json"></script>
 
+<script id="evidence-paths">
+// A path names a file. A URL follows web address rules, including root-relative URLs.
+function resolveEvidence(evidence, graphURL) {
+  try {
+    let url;
+    if (evidence.url?.trim()) {
+      url = new URL(evidence.url, graphURL || undefined);
+    } else {
+      const path = evidence.path;
+      if (!path) return {};
+      const parts = path.split(/[\\/]/);
+      const encode = segments => segments.map(encodeURIComponent).join("/");
+      if (path.startsWith("\\\\")) {
+        if (!parts[2] || !parts[3]) return {};
+        url = new URL("file://" + encode(parts.slice(2)));
+      } else if (/^[a-z]:[\\/]/i.test(path)) {
+        url = new URL("file:///" + parts[0] + "/" + encode(parts.slice(1)));
+      } else if (path.startsWith("/")) {
+        url = new URL("file://" + encode(path.split("/")));
+      } else {
+        const relative = parts.filter(p => p && p !== ".");
+        if (!relative.length || relative.includes("..") || path.startsWith("\\") || /^[a-z][a-z0-9+.-]*:/i.test(path)) return {};
+        if (!graphURL) return {parts:relative};
+        url = new URL(encode(relative), graphURL);
+      }
+    }
+    return ["http:", "https:", "file:"].includes(url.protocol) ? {href:url.href} : {};
+  } catch { return {}; }
+}
+</script>
 <script>
 "use strict";
 const PRISTINE = "<!doctype html>\n" + document.documentElement.outerHTML;
@@ -393,7 +430,7 @@ const TXT = {
   inherits:"继承自", derives:"派生到", related:"关联",
   t_created:"创建", t_started:"开始", t_finished:"完成", t_updated:"更新", upd:"更新于 {t}",
   ghost_note:"你标记的新方向。agent 下一轮扫描时会正式加入图谱。", by_user:"用户标记",
-  ev_placeholder:"＋ 证据链接（待补）", ev_open_fail:"打不开这个文件：",
+  ev_placeholder:"＋ 证据链接（待补）",
   no_log:"还没有活动记录", no_open:"没有待处理的标记", ro_note:"只读模式：标记会复制为文本",
   ago_s:"刚刚", ago_m:"{n} 分钟前", ago_h:"{n} 小时前", ago_d:"{n} 天前",
   legend_follow:"紫色虚线：点选后显示跨轮继承", n_nodes:"{n} 个节点",
@@ -425,7 +462,7 @@ const R_STAGE = 58, R_BRANCH = 50;
 const radius = n => n.kind === "stage" ? R_STAGE : R_BRANCH;
 
 const S = {
-  mode:null, dir:null, src:null, graph:null, marks:{schema_version:1, marks:[]}, settings:null,
+  mode:null, dir:null, src:null, graph:null, marks:{schema_version:1, marks:[]}, settings:null, localSettings:null,
   raw:{}, errors:{}, openError:"", connectionError:"", selected:null, filterState:null, query:"", composer:null, more:false,
   view:{x:0, y:0, k:1}, fitted:false, layout:null,
 };
@@ -458,7 +495,20 @@ function ago(ts) {
   if (s < 86400) return T("ago_h",{n:Math.floor(s/3600)}); return T("ago_d",{n:Math.floor(s/86400)});
 }
 function short(ts) { const t = Date.parse(ts); if (!isFinite(t)) return ts || ""; const d = new Date(t); return (d.getMonth()+1)+"/"+d.getDate()+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }
-async function copyText(s, msg) { try { await navigator.clipboard.writeText(s); toast(msg || T("copied")); } catch { toast(s); } }
+async function copyText(text, msg, reason = "") {
+  const source = currentSource;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (source !== currentSource) return false;
+    toast([reason, msg || T("copied")].filter(Boolean).join(" · ")); return true;
+  } catch {
+    if (source !== currentSource) return false;
+    $("copy-reason").textContent = reason || "浏览器未能写入剪贴板，可复制下方完整内容。";
+    const input = $("copy-value"); input.value = text;
+    if (!$("copy-dialog").open) $("copy-dialog").showModal();
+    input.focus(); input.select(); return false;
+  }
+}
 
 /* ---------- theme + colour ---------- */
 function systemDark() { return !!(window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches); }
@@ -470,8 +520,8 @@ function readPref(key) {
 function writePref(key, value) {
   try {
     if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value);
-    memoryPrefs.delete(key);
-  } catch { memoryPrefs.set(key, value); }
+    memoryPrefs.delete(key); return true;
+  } catch { memoryPrefs.set(key, value); return false; }
 }
 function themePref() { return readPref("lineage-theme") || "auto"; }
 function isDark() { const p = themePref(); return p === "auto" ? systemDark() : p === "dark"; }
@@ -508,7 +558,7 @@ function themedColor(hex, dark, ink) {
 
 /* ---------- vocabulary: settings.json > graph.json verdicts > defaults (each replaces the whole set) ---------- */
 function verdicts() {
-  const s = S.settings && S.settings.verdicts, g = S.graph && S.graph.verdicts;
+  const s = (S.localSettings ?? S.settings)?.verdicts, g = S.graph && S.graph.verdicts;
   if (s && Object.keys(s).length) return s;
   if (g && Object.keys(g).length) return g;
   return DEFAULT_VERDICTS;
@@ -543,7 +593,7 @@ function model() {
   edges.push(...ghostEdges);
   const open = new Map();
   for (const q of marks()) if (q.status === "open" && !GHOST_KINDS.includes(q.kind) && q.node_id) open.set(q.node_id, (open.get(q.node_id) || 0) + 1);
-  return {nodes, byId, edges, open};
+  return {nodes, byId, edges, open, graph:g, marksFile:S.marks};
 }
 
 /* ---------- layout: rounds on a spine, branch bubbles fanned around their round, then collision relaxation ---------- */
@@ -665,8 +715,15 @@ function matches(n) {
   return true;
 }
 function renderGraph() {
-  M = model();
-  const L = layout(M); S.layout = L;
+  let rebuild = false;
+  if (!M || M.graph !== S.graph || M.marksFile !== S.marks) {
+    M = model();
+    const geometry = JSON.stringify([M.nodes.map(n => [n.id, n.parent, n.kind, n.pin?.x, n.pin?.y]),
+      M.edges.filter(e => e.kind === "followup").map(e => [e.source, e.target])]);
+    rebuild = S.layout?.key !== geometry;
+    if (rebuild) S.layout = {...layout(M), key:geometry};
+  }
+  const L = S.layout;
   const world = $("world"), svg = $("edges"), box = $("nodes");
   $("empty-graph").classList.toggle("hidden", !!M.nodes.length);
   world.style.width = L.w + "px"; world.style.height = L.h + "px";
@@ -674,41 +731,55 @@ function renderGraph() {
   const sel = S.selected && M.byId.has(S.selected) ? lineage(S.selected) : null;
   const filtering = !!(S.filterState || S.query);
   const NS = "http://www.w3.org/2000/svg", mk = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
-  svg.replaceChildren();
-  const defs = mk("defs", {});
-  for (const id of ["arrow", "arrow-hot", "arrow-follow"]) {
-    const m = mk("marker", {id, viewBox:"0 0 10 10", refX:"9", refY:"5", markerWidth:"10", markerHeight:"10", markerUnits:"userSpaceOnUse", orient:"auto", class:id.replace("arrow-", "")});
-    m.append(mk("path", {d:"M0,1 L10,5 L0,9 Z"})); defs.append(m);
+  if (!svg.firstElementChild) {
+    const defs = mk("defs", {});
+    for (const id of ["arrow", "arrow-hot", "arrow-follow"]) {
+      const m = mk("marker", {id, viewBox:"0 0 10 10", refX:"9", refY:"5", markerWidth:"10", markerHeight:"10", markerUnits:"userSpaceOnUse", orient:"auto", class:id.replace("arrow-", "")});
+      m.append(mk("path", {d:"M0,1 L10,5 L0,9 Z"})); defs.append(m);
+    }
+    svg.append(defs, mk("g", {}));
   }
-  svg.append(defs);
-  for (const e of M.edges) {
+  const lines = svg.lastElementChild;
+  while (lines.childElementCount > M.edges.length) lines.lastElementChild.remove();
+  for (const [i, e] of M.edges.entries()) {
+    const line = lines.children[i] || lines.appendChild(mk("path", {}));
     const onPath = sel && sel.path.has(e);
-    if (e.kind === "followup" && !onPath) continue;                                                // like the original map: only for the selected lineage
-    if (e.kind === "related" && !(S.selected && (e.source === S.selected || e.target === S.selected))) continue;
+    const hidden = (e.kind === "followup" && !onPath) || (e.kind === "related" && e.source !== S.selected && e.target !== S.selected);
+    line.style.display = hidden ? "none" : "";
+    if (hidden) continue;
     const A = M.byId.get(e.source), B = M.byId.get(e.target), a = L.P.get(e.source), b = L.P.get(e.target); if (!a || !b) continue;
     const vx = b.x - a.x, vy = b.y - a.y, len = Math.hypot(vx, vy) || 1, ux = vx / len, uy = vy / len;
     const x1 = a.x + ux * (radius(A) + 3), y1 = a.y + uy * (radius(A) + 3), x2 = b.x - ux * (radius(B) + 5), y2 = b.y - uy * (radius(B) + 5);
     const cls = [e.kind === "followup" ? "followup" : e.kind === "related" ? "related" : e.kind === "ghost" ? "ghost" : ""];
     if (onPath) cls.push("hot");
     else if ((sel && e.kind !== "related") || (filtering && !(matches(A) && matches(B)))) cls.push("dim");
-    svg.append(mk("path", {d:`M${x1},${y1} L${x2},${y2}`, class:cls.join(" ").trim(),
-      "marker-end":e.kind === "related" ? "" : `url(#${e.kind === "followup" ? "arrow-follow" : onPath ? "arrow-hot" : "arrow"})`}));
+    line.setAttribute("d", `M${x1},${y1} L${x2},${y2}`);
+    line.setAttribute("class", cls.join(" ").trim());
+    line.setAttribute("marker-end", e.kind === "related" ? "" : `url(#${e.kind === "followup" ? "arrow-follow" : onPath ? "arrow-hot" : "arrow"})`);
   }
-  box.replaceChildren();
-  for (const n of M.nodes) {
-    const p = L.P.get(n.id), tone = toneOf(n);
+  if (rebuild) {
+    const focused = document.activeElement?.dataset.id;
+    box.replaceChildren(...M.nodes.map(n => el("button", {type:"button", "data-id":n.id, onclick:() => select(n.id)})));
+    if (focused && M.byId.has(focused)) box.children[M.nodes.findIndex(n => n.id === focused)].focus({preventScroll:true});
+  }
+  for (const [i, n] of M.nodes.entries()) {
+    const p = L.P.get(n.id), button = box.children[i];
     const faded = (sel && !sel.nodes.has(n.id)) || (filtering && !matches(n));
     const hit = filtering && !sel && matches(n);
     const cls = ["node", n.kind === "stage" ? "stage" : "", n.ghost ? "ghost" : "", n.id === S.selected ? "selected" : "", faded ? "faded" : "", hit ? "hit" : ""].filter(Boolean).join(" ");
     const label = Array.isArray(n.label) ? n.label : n.label ? [n.label] : null;
     const sub = n.ghost ? T("mk_open") : n.tag || (n.state !== "done" ? T("st_" + n.state) : n.verdict ? verdictLabel(n.verdict) : "");
     const tip = [n.title, n.ghost ? T("mk_open") : T("st_" + n.state) + (n.state === "done" && n.verdict ? " · " + verdictLabel(n.verdict) : "")].join("\n");
-    box.append(el("button", {class:cls, type:"button", "data-state":n.state, "data-id":n.id, title:tip, "aria-label":n.title,
-      style:`left:${p.x}px;top:${p.y}px;--r:${radius(n)}px;${toneStyle(n)}`, onclick:() => select(n.id)},
+    button.className = cls; button.dataset.state = n.state;
+    button.style.cssText = `left:${p.x}px;top:${p.y}px;--r:${radius(n)}px;${toneStyle(n)}`;
+    const caption = JSON.stringify([tip, label, sub, n.generation, M.open.get(n.id)]);
+    if (button.captionKey === caption) continue;
+    button.captionKey = caption; button.title = tip; button.setAttribute("aria-label", n.title);
+    button.replaceChildren(...[
       n.kind === "stage" && n.generation ? el("span", {class:"n-gen", text:n.generation}) : null,
       el("span", {class:"n-title"}, label ? label.flatMap((l, i) => i ? [el("br"), l] : [l]) : n.title),
       sub ? el("span", {class:"n-tag", text:sub}) : null,
-      M.open.get(n.id) ? el("span", {class:"n-badge", text:M.open.get(n.id)}) : null));
+      M.open.get(n.id) ? el("span", {class:"n-badge", text:M.open.get(n.id)}) : null].filter(Boolean));
   }
   applyView();
 }
@@ -804,47 +875,74 @@ function markCard(q, showNode) {
       el("button", {class:"tiny", type:"button", onclick:() => openComposer({kind:q.kind, node:q.node_id, edit:q}), text:T("edit")}),
       el("button", {class:"tiny", type:"button", onclick:() => saveMark({op:"delete", id:q.id}), text:T("del")})) : null);
 }
-// Evidence: one hyperlink per item. http(s)/file URLs open directly; relative paths resolve against the graph folder.
-function evidenceHref(e) {
-  const u = e.url || e.path || "";
-  if (/^https?:\/\//i.test(u) || /^file:\/\//i.test(u)) return u;
-  if (/^[A-Za-z]:[\\/]/.test(u)) return "file:///" + u.replace(/\\/g, "/");
-  if (/^[a-z][a-z0-9+.-]*:/i.test(u)) return null;   // any other scheme (javascript:, data:…) is never linked
-  if (S.mode === "url" && S.src && u) return new URL(u, S.src).href;
-  return null;
-}
-async function openEvidence(e, ev) {
-  if (evidenceHref(e)) return;
-  ev.preventDefault();
-  const rel = (e.path || "").replace(/\\/g, "/").split("/").filter(x => x && x !== ".");
-  if (S.mode !== "folder" || !rel.length || rel.includes("..") || /^[a-z][a-z0-9+.-]*:/i.test(e.path || "")) { copyText(e.path || e.url || "", T("copied_path")); return; }
+async function openEvidenceFile(rel, original) {
+  const source = currentSource;
+  let tab;
   try {
-    let h = S.dir; for (const part of rel.slice(0, -1)) h = await h.getDirectoryHandle(part);
+    tab = window.open("about:blank", "_blank");
+    if (!tab) { await copyText(original, T("copied_path"), "浏览器拦截了文件预览窗口"); return; }
+    tab.opener = null;
+    let h = source.dir; for (const part of rel.slice(0, -1)) h = await h.getDirectoryHandle(part);
     const f = await (await h.getFileHandle(rel[rel.length - 1])).getFile();
+    if (source !== currentSource) { tab.close(); return; }
     const type = f.type || (/\.(md|csv|txt|json|log|py|yaml|yml)$/i.test(f.name) ? "text/plain;charset=utf-8" : "");
     const u = URL.createObjectURL(type ? new Blob([f], {type}) : f);
-    window.open(u, "_blank", "noopener"); setTimeout(() => URL.revokeObjectURL(u), 60000);
-  } catch { toast(T("ev_open_fail") + e.path); }
+    tab.location.replace(u); setTimeout(() => URL.revokeObjectURL(u), 60000);
+  } catch {
+    tab?.close();
+    if (source === currentSource) await copyText(original, T("copied_path"), "课题目录中无法打开此文件");
+  }
 }
 function evidenceLink(e) {
-  const href = evidenceHref(e);
-  const tip = [e.path || e.url, e.sha256 ? "sha256 " + e.sha256 : "", e.note || ""].filter(Boolean).join("\n");
-  return el("a", {class:"link", href:href || "#", target:href ? "_blank" : null, rel:"noopener", title:tip, onclick:ev => openEvidence(e, ev), text:e.label || e.path || e.url});
+  const target = resolveEvidence(e, S.src), original = e.url?.trim() ? e.url : e.path;
+  const localFile = target.href?.startsWith("file:") && location.protocol !== "file:";
+  const href = localFile ? null : target.href;
+  const reason = localFile ? "网页无法直接打开本机文件，请在本机打开路径" : "当前页面无法打开此证据";
+  const tip = [original, e.sha256 ? "sha256 " + e.sha256 : "", e.note, localFile ? reason : ""].filter(Boolean).join("\n");
+  return el("a", {class:"link", href:href || "#", target:href ? "_blank" : null, rel:"noopener", title:tip, text:e.label || original, onclick:ev => {
+    if (href) return;
+    ev.preventDefault();
+    if (target.parts && S.dir) openEvidenceFile(target.parts, original);
+    else copyText(original, T("copied_path"), reason);
+  }});
 }
 function evidenceRow(e) { return el("div", null, evidenceLink(e), e.note ? el("small", {text:e.note}) : null); }
 
 /* ---------- inspector: detail ---------- */
+let detailKey = null, dockKey = null;
+function detailSignature(n) {
+  const all = marks();
+  const closed = n ? [] : all.filter(m => m.status === "done" || m.status === "declined");
+  const shownMarks = n ? (n.ghost ? [n.mark] : all.filter(m => m.node_id === n.id))
+    : [...all.filter(m => m.status === "open"), ...closed.slice(-15)];
+  const links = n ? M.edges.filter(e => e.source === n.id || e.target === n.id) : [];
+  const log = n ? [] : (S.graph.log || []).slice(-30);
+  const ids = new Set(log.map(entry => entry.node_id));
+  for (const m of shownMarks) { if (!n) ids.add(m.node_id); ids.add(m.result_node_id); }
+  for (const e of links) ids.add(e.source === n.id ? e.target : e.source);
+  const captions = [...ids].map(id => { const x = M.byId.get(id); return x ? [x.id, x.generation, x.title] : null; });
+  return JSON.stringify([n || [S.graph.meta?.question, S.graph.nodes.length, log, closed.length], shownMarks, links, captions, isDark(), verdicts()]);
+}
 function renderDetail() {
-  const d = $("detail"); d.replaceChildren(); if (!M) return;
+  if (!M) return;
+  const d = $("detail");
   const n = S.selected && M.byId.get(S.selected);
+  const key = detailSignature(n);
+  const last = n && (n.updated_at || n.finished_at || n.started_at || n.created_at);
+  const updated = last ? " · " + T("upd", {t:ago(last)}) : "";
+  if (key === detailKey) {
+    const stamp = $("detail-updated");
+    if (stamp && stamp.textContent !== updated) stamp.textContent = updated;
+    return;
+  }
+  detailKey = key; d.replaceChildren();
   if (!n) return renderOverview(d);
   const tone = toneOf(n);
   d.append(el("div", {class:"d-head"}, n.ghost ? el("span", {class:"tag", style:"--tone:var(--mark)", text:T("by_user")}) : stateTags(n)));
   d.append(el("h2", {text:n.title}));
   if (n.ghost) { d.append(el("p", {class:"d-q", text:T("ghost_note")}), markCard(n.mark)); return; }
   const times = [["t_created", n.created_at], ["t_started", n.started_at], ["t_finished", n.finished_at], ["t_updated", n.updated_at]].filter(x => x[1]);
-  const last = n.updated_at || n.finished_at || n.started_at || n.created_at;
-  d.append(el("div", {class:"d-sub", title:times.map(([k,v]) => T(k) + " " + short(v)).join("\n")}, el("code", {text:n.id}), last ? " · " + T("upd", {t:ago(last)}) : ""));
+  d.append(el("div", {class:"d-sub", title:times.map(([k,v]) => T(k) + " " + short(v)).join("\n")}, el("code", {text:n.id}), el("span", {id:"detail-updated", text:updated})));
   // 1. what we know
   if (n.progress_note && n.state !== "done") d.append(el("div", {class:"d-progress", text:n.progress_note}));
   if (n.conclusion) d.append(el("div", {class:"d-concl", style:tone ? `--tone:${tone}` : "", text:n.conclusion}));
@@ -903,9 +1001,13 @@ function renderOverview(d) {
 /* ---------- inspector: dock (actions + mark editor) ---------- */
 function openComposer(c) { S.composer = c; S.more = false; renderDock(); }
 function renderDock() {
-  const dock = $("dock"); dock.replaceChildren(); if (!M) return;
-  if (S.composer) { dock.append(composer()); return; }
+  if (!M) return;
+  const dock = $("dock");
   const n = S.selected && M.byId.get(S.selected);
+  const key = JSON.stringify([S.selected, n?.kind, n?.state, n?.ghost, S.more]);
+  if (!S.composer && key === dockKey) return;
+  dockKey = S.composer ? null : key; dock.replaceChildren();
+  if (S.composer) { dock.append(composer()); return; }
   if (!n || n.ghost) { dock.append(el("div", {class:"row"}, el("button", {class:"btn primary", type:"button", onclick:() => openComposer({kind:"add_node", node:n && !n.ghost ? n.id : (S.graph.meta && S.graph.meta.active_node_id) || null}), text:T("add")}))); return; }
   const btn = (k, cls) => el("button", {class:"btn" + (cls ? " " + cls : ""), type:"button", disabled:n.state === "rejected" && k === "reject" ? true : null, onclick:() => openComposer({kind:k, node:n.id}), text:T("a_" + k)});
   if (S.more) dock.append(el("div", {class:"row"}, MORE_KINDS.map(k => btn(k, k === "reject" ? "danger" : "")), el("button", {class:"btn", type:"button", onclick:() => openComposer({kind:"add_node", node:n.id}), text:T("a_add_node")})));
@@ -921,16 +1023,17 @@ function composer() {
   if (isAdd) {
     const real = M.nodes.filter(x => !x.ghost), opt = (x, sel) => el("option", {value:x.id, selected:sel ? true : null, text:`${x.id} · ${x.title}`});
     const parentId = ed.node_id || c.node || (real[0] && real[0].id);
-    const deriveId = ed.derive_from !== undefined ? ed.derive_from : (c.node || "");   // inherit from the node the mark was opened on
+    const deriveId = ed.id ? (ed.derive_from || "") : (c.node || "");
     parentSel = el("select", null, real.map(x => opt(x, x.id === parentId)));
     deriveSel = el("select", null, el("option", {value:"", selected:!deriveId ? true : null, text:T("none")}), real.map(x => opt(x, x.id === deriveId)));
-    parentSel.onchange = () => { if (!deriveSel.dataset.touched) deriveSel.value = parentSel.value; };
+    parentSel.onchange = () => { if (!ed.id && !deriveSel.dataset.touched) deriveSel.value = parentSel.value; };
     deriveSel.onchange = () => { deriveSel.dataset.touched = "1"; };
   }
   const titled = isAdd || c.kind === "expand" || c.kind === "iterate";
   const save = async () => {
     const m = {kind:c.kind};
-    m.node_id = isAdd ? parentSel.value : n && n.id;
+    const nodeId = isAdd ? parentSel.value : n && n.id;
+    if (nodeId) m.node_id = nodeId;
     if (isAdd && deriveSel.value) m.derive_from = deriveSel.value;
     if (c.kind === "iterate" && n) m.derive_from = n.id;
     if (title.value.trim()) m.title = title.value.trim();
@@ -959,11 +1062,23 @@ function select(id, center) {
 }
 
 /* ---------- settings dialog ---------- */
-function settingsKey() { return "lineage-settings:" + (S.graph?.meta?.title || "default"); }
+function settingsKey() { return "lineage-url-settings:" + S.src.href; }
 function openSettings() {
   const dlg = $("settings"), V = verdicts();
-  let rows = Object.entries(V).map(([key, v]) => ({key, label:v.label || T("v_" + key), color:verdictHex(v), hint:v.hint || ""}));
+  let rows = Object.entries(V).map(([key, v]) => {
+    const hex = verdictHex(v);
+    return {key, label:v.label || T("v_" + key), color:/^#[0-9a-f]{6}$/i.test(hex) ? hex : TONE_HEX.neutral, hint:typeof v.hint === "string" ? v.hint : ""};
+  });
   const used = key => (S.graph.nodes || []).filter(x => x.verdict === key).length;
+  const feedback = el("p", {id:"settings-error", class:"note", role:"alert", style:"margin:0 20px", hidden:true});
+  const submit = async save => {
+    const error = !rows.length ? T("set_empty") : rows.some(r => !r.label.trim()) ? T("set_blank") : "";
+    feedback.textContent = error; feedback.hidden = !error;
+    if (error) return;
+    const doc = buildSettings(rows);
+    if (!save) download("settings.json", JSON.stringify(doc, null, 2) + "\n", "application/json");
+    else if (await saveSettings(doc)) dlg.close();
+  };
   const newKey = (label, self) => {
     const base = (label || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "verdict";
     let k = base, i = 2; while (rows.some(r => r !== self && r.key === k)) k = base + "_" + i++; return k;
@@ -995,29 +1110,29 @@ function openSettings() {
           el("span", {style:"display:inline-flex;gap:2px"}, pal.slice(0, 5).map(c => el("span", {style:`width:8px;height:8px;border-radius:2px;background:${c}`}))),
           name === "default" ? T("set_pal_default") : name))));
     const seg = el("div", {class:"seg"}, ["auto", "light", "dark"].map(p => el("button", {type:"button", "aria-pressed":themePref() === p ? "true" : "false",
-      onclick:() => { writePref("lineage-theme", p === "auto" ? null : p); applyTheme(); renderAll(true); draw(); }, text:T("th_" + p)})));
+      onclick:() => { writePref("lineage-theme", p === "auto" ? null : p); applyTheme(); renderAll(); draw(); }, text:T("th_" + p)})));
     dlg.replaceChildren(el("div", {class:"dlg"},
       el("div", {class:"dlg-h"}, el("h2", {text:T("set_title")})),
       el("div", {class:"dlg-b"},
         el("div", null, el("h3", {style:"font-size:13px;margin-bottom:4px", text:T("set_verdicts")}), el("p", {class:"ro", style:"margin-bottom:10px", text:T("set_verdicts_note")}), list),
         el("div", null, el("h3", {style:"font-size:13px;margin-bottom:6px", text:T("set_theme")}), seg)),
-      el("div", {class:"dlg-f"},
+      feedback, el("div", {class:"dlg-f"},
         el("div", {style:"display:flex;gap:6px"},
           el("button", {class:"btn ghost", type:"button", onclick:() => { rows = Object.entries(DEFAULT_VERDICTS).map(([key, v]) => ({key, label:T("v_" + key), color:v.color, hint:""})); draw(); }, text:T("set_reset")}),
-          writable() ? null : el("button", {class:"btn ghost", type:"button", onclick:() => download("settings.json", JSON.stringify(buildSettings(rows), null, 2) + "\n", "application/json"), text:T("set_download")})),
+          S.localSettings ? el("button", {class:"btn ghost", type:"button", text:"恢复源设置", onclick:() => {
+            if (S.mode === "url" && !writePref(settingsKey(), null)) toast("本次查看已恢复源设置");
+            S.localSettings = null; renderAll(); dlg.close();
+          }}) : null,
+          writable() ? null : el("button", {class:"btn ghost", type:"button", onclick:() => submit(false), text:T("set_download")})),
         el("div", {style:"display:flex;gap:6px"},
           el("button", {class:"btn ghost", type:"button", onclick:() => dlg.close(), text:T("cancel")}),
-          el("button", {class:"btn primary", type:"button", onclick:async () => {
-            if (!rows.length) { toast(T("set_empty")); return; }
-            if (rows.some(r => !r.label.trim())) { toast(T("set_blank")); return; }
-            if (await saveSettings(buildSettings(rows))) dlg.close();
-          }, text:T("set_save")})))));
+          el("button", {class:"btn primary", type:"button", onclick:() => submit(true), text:T("set_save")})))));
   }
   draw();
   if (!dlg.open) dlg.showModal();
 }
 function buildSettings(rows) {
-  const verdicts = {};
+  const verdicts = Object.create(null);
   for (const r of rows) verdicts[r.key] = Object.assign({label:r.label.trim(), color:r.color}, r.hint.trim() ? {hint:r.hint.trim()} : {});
   return {schema_version:1, verdicts, updated_at:isoNow()};
 }
@@ -1032,9 +1147,13 @@ async function saveSettings(doc) {
       if (source !== currentSource) return false;
       toast(T("set_saved"));
     } catch (e) { if (source === currentSource) toast(e.message); return false; }
-    S.raw.settings = text;
-  } else { writePref(settingsKey(), text); toast(T("set_saved_local")); }
-  S.settings = doc; delete S.errors.settings; renderAll(true); return true;
+    S.raw.settings = text; S.settings = doc; delete S.errors.settings;
+  } else {
+    S.localSettings = doc;
+    const persisted = S.mode === "url" && writePref(settingsKey(), text);
+    toast(persisted ? T("set_saved_local") : "设置已用于本次查看，可下载 settings.json 保留");
+  }
+  renderAll(); return true;
 }
 
 /* ---------- chrome ---------- */
@@ -1078,13 +1197,13 @@ function renderChrome() {
   $("export").textContent = T("export"); $("open").textContent = T("open"); $("settings-btn").textContent = "⚙ " + T("settings");
 }
 function showApp() { $("welcome").classList.add("hidden"); $("bar").classList.remove("hidden"); $("work").classList.remove("hidden"); }
-function renderAll(force) {
+function renderAll() {
   if (!S.graph) return;
   showApp(); renderChrome(); renderGraph();
   if (S.selected && !M.byId.has(S.selected)) { S.selected = null; S.more = false; }
   if (S.composer && S.composer.node && !M.byId.has(S.composer.node)) S.composer = null;   // its node is gone
   renderDetail();
-  if (!S.composer || force) renderDock();   // never wipe a half-written mark on a poll
+  if (!S.composer) renderDock();   // The mounted editor owns the draft and its focus.
   if (!M.nodes.length) { S.fitted = false; S.view = {x:0, y:0, k:1}; applyView(); }
   else if (!S.fitted) { S.fitted = true; fit(); if (S.selected) centerOn(S.selected); }
 }
@@ -1130,7 +1249,6 @@ function parseMarks(text) {
   return doc;
 }
 function parseSettings(text) {
-  if (text == null && (S.mode === "url" || S.mode === "files")) text = readPref(settingsKey());
   if (text == null) return null;
   const doc = JSON.parse(text);
   checkVerdicts(doc?.verdicts);
@@ -1199,15 +1317,21 @@ async function openSource(source, read, request) {
     return false;
   }
   if (currentSource && location.hash) history.replaceState(null, "", location.href.split("#")[0]);
-  Object.assign(S, {mode:source.mode, dir:source.dir || null, src:source.src || null, graph, marks:parseMarks(null), settings:null,
+  Object.assign(S, {mode:source.mode, dir:source.dir || null, src:source.src || null, graph, marks:parseMarks(null), settings:null, localSettings:null,
     raw:{graph:files.graph}, errors:{}, openError:"", connectionError:"", selected:currentSource ? null : S.selected,
     filterState:null, query:"", composer:null, more:false, fitted:false});
   currentSource = source;
+  S.layout = null; detailKey = null; dockKey = null;
+  if (S.mode === "url") {
+    try { S.localSettings = parseSettings(readPref(settingsKey())); }
+    catch (e) { toast("已忽略损坏的浏览器设置：" + e.message); }
+  }
   $("search").value = ""; $("insp-scroll").scrollTop = 0;
   if ($("settings").open) $("settings").close();
+  if ($("copy-dialog").open) $("copy-dialog").close();
   ingest(files);
   setPolling(live ? () => refreshSource(source, read) : null);
-  renderAll(true);
+  renderAll();
   if (source.dir) idb("put", source.dir).catch(() => {});
   return true;
 }
@@ -1222,6 +1346,7 @@ async function openFolder() {
 }
 function connectUrl(src, request = ++openRequest) {
   const url = new URL(src, location.href);
+  url.hash = "";
   const read = async name => {
     const response = await fetch(name === "graph.json" ? url : new URL(name, url), {cache:"no-store"});
     if (response.status === 404) return null;
@@ -1231,6 +1356,7 @@ function connectUrl(src, request = ++openRequest) {
   return openSource({mode:"url", src:url}, () => readTopic(read), request);
 }
 function readFiles(files) {
+  if (S.mode === "snapshot") return;
   return openSource({mode:"files"}, async () => {
     const docs = {graph:null, marks:null, settings:null};
     for (const f of files) {
@@ -1258,8 +1384,7 @@ function readFiles(files) {
 async function saveMark(change) {
   const now = isoNow(), source = currentSource;
   if (S.mode !== "folder") {
-    if (change.op === "add") await copyText(JSON.stringify({...change.mark, status:"open", created_at:now}), T("copied"));
-    return source === currentSource && change.op === "add";
+    return change.op === "add" && await copyText(JSON.stringify({...change.mark, status:"open", created_at:now}), T("copied"));
   }
   try {
     const fh = await source.dir.getFileHandle("marks.json", {create:true});
@@ -1279,7 +1404,14 @@ async function saveMark(change) {
     if (source !== currentSource) return false;
     S.marks = doc; S.raw.marks = text; delete S.errors.marks; renderAlerts();
     toast(change.op === "delete" ? T("deleted") : T("saved"));
-    if (change.op === "delete") { renderGraph(); renderDetail(); }
+    if (change.op === "delete") {
+      if (S.composer?.edit?.id === change.id) S.composer = null;
+      if (S.selected === "ghost:" + change.id) {
+        S.selected = null; S.more = false;
+        history.replaceState(null, "", location.href.split("#")[0]);
+      }
+      renderAll();
+    }
     return true;
   } catch (e) { if (source === currentSource) toast(e.message); return false; }
 }
@@ -1288,7 +1420,7 @@ function download(name, text, type) {
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
 }
 function exportSnapshot() {
-  const payload = JSON.stringify({graph:S.graph, marks:S.marks, settings:S.settings}).replace(/</g, "\\u003c");
+  const payload = JSON.stringify({graph:S.graph, marks:S.marks, settings:S.localSettings ?? S.settings}).replace(/</g, "\\u003c");
   const html = PRISTINE.replace(/(<script id="graph-data" type="application\/json">)[\s\S]*?(<\/script>)/, (_, a, b) => a + payload + b);
   download(((S.graph.meta && S.graph.meta.title) || "lineage").replace(/[\\/:*?"<>|\s]+/g, "_") + "_snapshot.html", html, "text/html");
   toast(T("snapshot_done"));
@@ -1341,10 +1473,10 @@ $("open").onclick = openFolder; $("w-open").onclick = openFolder;
 $("w-files").onchange = e => readFiles([...e.target.files]);
 $("export").onclick = exportSnapshot;
 $("settings-btn").onclick = openSettings;
-$("theme").onclick = () => { writePref("lineage-theme", isDark() ? "light" : "dark"); applyTheme(); renderAll(true); };
-if (window.matchMedia) matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (themePref() === "auto") { applyTheme(); renderAll(true); } });
+$("theme").onclick = () => { writePref("lineage-theme", isDark() ? "light" : "dark"); applyTheme(); renderAll(); };
+if (window.matchMedia) matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (themePref() === "auto") { applyTheme(); renderAll(); } });
 $("search").oninput = e => { S.query = e.target.value.trim(); renderGraph(); };
-document.body.addEventListener("dragover", e => { e.preventDefault(); $("drop").classList.add("over"); });
+document.body.addEventListener("dragover", e => { e.preventDefault(); if (S.mode !== "snapshot") $("drop").classList.add("over"); });
 document.body.addEventListener("dragleave", () => $("drop").classList.remove("over"));
 document.body.addEventListener("drop", e => { e.preventDefault(); $("drop").classList.remove("over"); const fs = [...(e.dataTransfer.files || [])].filter(f => f.name.endsWith(".json")); if (fs.length) readFiles(fs); });
 setInterval(() => { if (S.graph) renderChrome(); }, 30000);
