@@ -111,6 +111,7 @@ h1 { font:650 clamp(20px,2vw,26px)/1.2 var(--font); letter-spacing:-.02em }
   background:radial-gradient(circle, var(--line-strong) 1px, transparent 1.2px) 0 0/22px 22px }
 .canvas.dragging { cursor:grabbing }
 #world { position:absolute; left:0; top:0; transform-origin:0 0 }
+#empty-graph { position:absolute; inset:45% 12px auto; text-align:center; pointer-events:none }
 #edges { position:absolute; left:0; top:0; overflow:visible; pointer-events:none }
 #edges path { fill:none; stroke:var(--edge); stroke-width:1.5 }
 #edges path.followup { stroke:var(--follow); stroke-dasharray:6 5; stroke-width:1.8 }
@@ -339,6 +340,7 @@ dialog::backdrop { background:rgba(15,23,42,.35); backdrop-filter:blur(2px) }
   <div class="work hidden" id="work">
     <section class="panel canvas" id="canvas" tabindex="0">
       <div id="world"><svg id="edges"></svg><div id="nodes"></div></div>
+      <p class="empty hidden" id="empty-graph">图谱还没有节点。添加第一个研究方向后即可查看。</p>
       <div class="legend" id="legend"></div>
       <div class="zoom">
         <button class="btn" id="z-out" type="button" aria-label="缩小">−</button>
@@ -376,7 +378,7 @@ const TXT = {
   w_s1:"让 agent 用 research-lineage-graph skill 在课题目录下建好 graph.json", w_s2:"点下面的按钮选中这个目录，授权读写", w_s3:"之后刷新页面只需点一次「恢复连接」",
   w_files:"只读打开 JSON 文件", w_drop:"或把 graph.json（以及 marks.json、settings.json）拖到这里",
   w_nofsa:"当前浏览器不支持直接读写本地文件夹（需要 Chrome / Edge）。仍可只读查看，标记会复制成文本。",
-  no_graph:"这个文件夹里没有 graph.json", parse_err:"graph.json 解析失败，显示的是上一份有效版本：", file_parse_err:"{f} 不是合法 JSON，为避免覆盖，本次没有写入：",
+  no_graph:"找不到 graph.json", file_parse_err:"{f} 内容有误，本次没有写入：",
   perm_denied:"没有拿到读写权限",
   a_iterate:"下一轮继续", a_expand:"展开方向", a_need_evidence:"补证据", a_ask:"提问", a_reject:"否决", a_add_node:"新方向",
   ph_iterate:"下一轮怎么改？比如扩样、换口径、加条件", ph_expand:"想往哪个方向展开？可以留空，让 agent 提议", ph_reject:"否决理由",
@@ -424,10 +426,11 @@ const radius = n => n.kind === "stage" ? R_STAGE : R_BRANCH;
 
 const S = {
   mode:null, dir:null, src:null, graph:null, marks:{schema_version:1, marks:[]}, settings:null,
-  sigG:"", sigM:"", sigS:"", parseError:null, selected:null, filterState:null, query:"", composer:null, more:false,
+  raw:{}, errors:{}, openError:"", connectionError:"", selected:null, filterState:null, query:"", composer:null, more:false,
   view:{x:0, y:0, k:1}, fitted:false, layout:null,
 };
 const $ = id => document.getElementById(id);
+const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 function T(key, vars) { let s = TXT[key] ?? key; if (vars) for (const [k,v] of Object.entries(vars)) s = s.replaceAll("{"+k+"}", v); return s; }
 function el(tag, attrs, ...kids) {
   const n = document.createElement(tag);
@@ -459,7 +462,18 @@ async function copyText(s, msg) { try { await navigator.clipboard.writeText(s); 
 
 /* ---------- theme + colour ---------- */
 function systemDark() { return !!(window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches); }
-function themePref() { return localStorage.getItem("lineage-theme") || "auto"; }
+const memoryPrefs = new Map();
+function readPref(key) {
+  if (memoryPrefs.has(key)) return memoryPrefs.get(key);
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function writePref(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value);
+    memoryPrefs.delete(key);
+  } catch { memoryPrefs.set(key, value); }
+}
+function themePref() { return readPref("lineage-theme") || "auto"; }
 function isDark() { const p = themePref(); return p === "auto" ? systemDark() : p === "dark"; }
 function applyTheme() {
   document.documentElement.dataset.theme = isDark() ? "dark" : "light";
@@ -553,6 +567,7 @@ function fanAngles(n, occ) {
   return out;
 }
 function layout(M) {
+  if (!M.nodes.length) return {P:new Map(), w:1, h:1};
   const byId = M.byId, kids = new Map();
   for (const n of M.nodes) if (n.parent && byId.has(n.parent) && n.parent !== n.id) { if (!kids.has(n.parent)) kids.set(n.parent, []); kids.get(n.parent).push(n); }
   const isHub = n => n.kind === "stage" || !n.parent || !byId.has(n.parent);
@@ -653,6 +668,7 @@ function renderGraph() {
   M = model();
   const L = layout(M); S.layout = L;
   const world = $("world"), svg = $("edges"), box = $("nodes");
+  $("empty-graph").classList.toggle("hidden", !!M.nodes.length);
   world.style.width = L.w + "px"; world.style.height = L.h + "px";
   svg.setAttribute("width", L.w); svg.setAttribute("height", L.h); svg.setAttribute("viewBox", `0 0 ${L.w} ${L.h}`);
   const sel = S.selected && M.byId.has(S.selected) ? lineage(S.selected) : null;
@@ -739,13 +755,34 @@ document.addEventListener("keydown", e => {
 function section(title, ...body) { return el("div", {class:"sec"}, el("h3", {text:title}), ...body); }
 // Collapsible block; remembers open/closed per block across nodes and reloads.
 function fold(key, title, defaultOpen, ...body) {
-  const saved = localStorage.getItem("lineage-fold:" + key);
+  const saved = readPref("lineage-fold:" + key);
   const d = el("details", {class:"fold", open:(saved == null ? defaultOpen : saved === "1") ? true : null},
     el("summary", {text:title}), el("div", {class:"fold-body"}, ...body));
-  d.addEventListener("toggle", () => localStorage.setItem("lineage-fold:" + key, d.open ? "1" : "0"));
+  d.addEventListener("toggle", () => writePref("lineage-fold:" + key, d.open ? "1" : "0"));
   return d;
 }
-function pairs(list, cls) { return el("dl", {class:cls || "facts"}, (list || []).map(([k,v]) => el("div", null, el("dt", {text:k}), el("dd", {text:v})))); }
+function fieldWarning(field) { return el("p", {class:"note", text:field + " 格式有误，已略过无效内容。"}); }
+function pairs(value, field, cls) {
+  const entries = isRecord(value) ? Object.entries(value) : value;
+  const rows = Array.isArray(entries) ? entries.filter(p => Array.isArray(p) && p.length === 2 && p.every(v => typeof v === "string")) : [];
+  return el("div", null,
+    rows.length ? el("dl", {class:cls || "facts"}, rows.map(([k,v]) => el("div", null, el("dt", {text:k}), el("dd", {text:v})))) : null,
+    !Array.isArray(entries) || rows.length !== entries.length ? fieldWarning(field) : null);
+}
+function renderTable(table, index) {
+  const field = "tables[" + index + "]";
+  if (!isRecord(table) || !Array.isArray(table.columns) || !table.columns.every(c => typeof c === "string") || !Array.isArray(table.rows)) return fieldWarning(field);
+  const rows = table.rows.filter(row => Array.isArray(row) && row.every(v => v === null || typeof v === "string" || typeof v === "number"));
+  return el("div", null, el("div", {class:"tbl-t", text:table.title}),
+    el("div", {class:"tbl"}, el("table", null,
+      el("thead", null, el("tr", null, table.columns.map(c => el("th", {text:c})))),
+      el("tbody", null, rows.map(row => el("tr", null, row.map(v => el("td", {text:v ?? "—"}))))))),
+    rows.length !== table.rows.length ? fieldWarning(field + ".rows") : null,
+    table.note ? el("p", {class:"note", text:table.note}) : null);
+}
+function evidenceItems(value) {
+  return Array.isArray(value) ? value.filter(e => isRecord(e) && [e.path, e.url].every(v => v == null || typeof v === "string") && (e.url?.trim() || e.path?.trim())) : [];
+}
 function stateTags(n) {
   const tone = toneOf(n);
   return [
@@ -811,28 +848,31 @@ function renderDetail() {
   // 1. what we know
   if (n.progress_note && n.state !== "done") d.append(el("div", {class:"d-progress", text:n.progress_note}));
   if (n.conclusion) d.append(el("div", {class:"d-concl", style:tone ? `--tone:${tone}` : "", text:n.conclusion}));
-  if (n.facts && n.facts.length) d.append(pairs(n.facts));
+  if (n.facts !== undefined) d.append(pairs(n.facts, "facts"));
   // 2. open marks
   const mine = marks().filter(q => q.node_id === n.id && !(q.kind === "add_node" && q.status === "open"));
   const openMarks = mine.filter(q => q.status === "open"), closed = mine.filter(q => q.status !== "open");
   if (openMarks.length) d.append(section(T("s_open") + ` (${openMarks.length})`, openMarks.slice().reverse().map(q => markCard(q))));
   // 3. evidence links: first few, the rest folded; the placeholder only when there is nothing yet
-  const ev = n.evidence || [];
+  const ev = evidenceItems(n.evidence);
+  const checks = Array.isArray(n.checks) ? n.checks : [], tables = Array.isArray(n.tables) ? n.tables : [];
+  if (n.state === "done" && ["pass", "promising"].includes(n.verdict) && !ev.length && !checks.some(c => evidenceItems(c?.evidence).length)) {
+    d.append(el("p", {class:"note", text:"此结论尚未附证据链接。"}));
+  }
   d.append(section(T("s_evidence"), el("div", {class:"ev-list"},
     ev.length ? ev.slice(0, EV_SHOW).map(evidenceRow) : el("a", {class:"link placeholder", href:"#", onclick:e => { e.preventDefault(); openComposer({kind:"need_evidence", node:n.id}); }, text:T("ev_placeholder")}),
     ev.length > EV_SHOW ? fold("ev-more", T("s_more_ev", {n:ev.length - EV_SHOW}), false, ev.slice(EV_SHOW).map(evidenceRow)) : null)));
   // 4. folded detail
-  const checks = n.checks || [], tables = n.tables || [];
+  if (n.checks !== undefined && !Array.isArray(n.checks)) d.append(fieldWarning("checks"));
+  if (n.tables !== undefined && !Array.isArray(n.tables)) d.append(fieldWarning("tables"));
   if (checks.length || tables.length) d.append(fold("records", `${T("s_records")} (${checks.length + tables.length})`, false,
-    checks.map(c => el("div", {class:"check"},
+    checks.map((c, i) => !isRecord(c) ? fieldWarning("checks[" + i + "]") : el("div", {class:"check"},
       el("div", {class:"check-h"}, el("span", {text:c.title}), c.subtitle ? el("small", {text:c.subtitle}) : null),
-      c.metrics && c.metrics.length ? pairs(c.metrics, "kv") : null,
+      c.metrics !== undefined ? pairs(c.metrics, "checks[" + i + "].metrics", "kv") : null,
       c.text ? el("p", {class:"check-text", text:c.text}) : null,
-      c.evidence && c.evidence.length ? el("div", {class:"links"}, c.evidence.map(evidenceLink)) : null,
+      c.evidence ? el("div", {class:"links"}, evidenceItems(c.evidence).map(evidenceLink)) : null,
       c.note ? el("p", {class:"note", text:c.note}) : null)),
-    tables.map(t => el("div", null, el("div", {class:"tbl-t", text:t.title}),
-      el("div", {class:"tbl"}, el("table", null, el("thead", null, el("tr", null, t.columns.map(c => el("th", {text:c})))), el("tbody", null, t.rows.map(r => el("tr", null, r.map(v => el("td", {text:v ?? "—"}))))))),
-      t.note ? el("p", {class:"note", text:t.note}) : null))));
+    tables.map(renderTable)));
   if (n.question || n.description || n.scope) d.append(fold("setup", T("s_setup"), !n.conclusion,
     n.question ? el("p", {class:"d-q"}, el("b", {text:T("s_question")}), n.question) : null,
     n.description ? el("p", {class:"d-q"}, el("b", {text:T("s_method")}), n.description) : null,
@@ -896,7 +936,8 @@ function composer() {
     if (title.value.trim()) m.title = title.value.trim();
     if (text.value.trim()) m.text = text.value.trim();
     if (isAdd && !m.title && !m.text) { title.focus(); return; }
-    if (await saveMark(ed.id ? {op:"update", id:ed.id, mark:m} : {op:"add", mark:m})) { S.composer = null; renderGraph(); renderDetail(); renderDock(); }
+    if (c !== S.composer) return;
+    if (await saveMark(ed.id ? {op:"update", id:ed.id, mark:m} : {op:"add", mark:m}) && c === S.composer) { S.composer = null; renderGraph(); renderDetail(); renderDock(); }
   };
   setTimeout(() => (titled ? title : text).focus(), 0);
   return el("div", {class:"composer"},
@@ -918,7 +959,7 @@ function select(id, center) {
 }
 
 /* ---------- settings dialog ---------- */
-function settingsKey() { return "lineage-settings:" + ((S.graph && S.graph.meta && S.graph.meta.title) || "default"); }
+function settingsKey() { return "lineage-settings:" + (S.graph?.meta?.title || "default"); }
 function openSettings() {
   const dlg = $("settings"), V = verdicts();
   let rows = Object.entries(V).map(([key, v]) => ({key, label:v.label || T("v_" + key), color:verdictHex(v), hint:v.hint || ""}));
@@ -954,7 +995,7 @@ function openSettings() {
           el("span", {style:"display:inline-flex;gap:2px"}, pal.slice(0, 5).map(c => el("span", {style:`width:8px;height:8px;border-radius:2px;background:${c}`}))),
           name === "default" ? T("set_pal_default") : name))));
     const seg = el("div", {class:"seg"}, ["auto", "light", "dark"].map(p => el("button", {type:"button", "aria-pressed":themePref() === p ? "true" : "false",
-      onclick:() => { if (p === "auto") localStorage.removeItem("lineage-theme"); else localStorage.setItem("lineage-theme", p); applyTheme(); renderAll(true); draw(); }, text:T("th_" + p)})));
+      onclick:() => { writePref("lineage-theme", p === "auto" ? null : p); applyTheme(); renderAll(true); draw(); }, text:T("th_" + p)})));
     dlg.replaceChildren(el("div", {class:"dlg"},
       el("div", {class:"dlg-h"}, el("h2", {text:T("set_title")})),
       el("div", {class:"dlg-b"},
@@ -981,24 +1022,38 @@ function buildSettings(rows) {
   return {schema_version:1, verdicts, updated_at:isoNow()};
 }
 async function saveSettings(doc) {
+  const source = currentSource;
   const text = JSON.stringify(doc, null, 2) + "\n";
   if (writable()) {
-    try { const fh = await S.dir.getFileHandle("settings.json", {create:true}); const w = await fh.createWritable(); await w.write(text); await w.close(); toast(T("set_saved")); }
-    catch (e) { toast(e.message); return false; }
-  } else { localStorage.setItem(settingsKey(), text); toast(T("set_saved_local")); }
-  S.settings = doc; S.sigS = text; renderAll(true); return true;
+    try {
+      const fh = await source.dir.getFileHandle("settings.json", {create:true});
+      if (source !== currentSource) return false;
+      const w = await fh.createWritable(); await w.write(text); await w.close();
+      if (source !== currentSource) return false;
+      toast(T("set_saved"));
+    } catch (e) { if (source === currentSource) toast(e.message); return false; }
+    S.raw.settings = text;
+  } else { writePref(settingsKey(), text); toast(T("set_saved_local")); }
+  S.settings = doc; delete S.errors.settings; renderAll(true); return true;
 }
 
 /* ---------- chrome ---------- */
+function renderAlerts() {
+  const messages = [S.openError, S.connectionError && "读取中断：" + S.connectionError,
+    ...Object.entries(S.errors).map(([key, error]) => key + ".json 解析失败：" + error)];
+  $("alerts").replaceChildren(...messages.filter(Boolean).map(text => el("div", {class:"alert", text})));
+}
 function renderChrome() {
   const g = S.graph, m = g.meta || {};
   document.title = (m.title || "Research Lineage") + " · Lineage";
   $("kicker").textContent = m.kicker || ""; $("title").textContent = m.title || "Research Lineage"; $("range").textContent = m.range || "";
-  const conn = $("conn"); conn.classList.remove("hidden"); conn.dataset.mode = S.mode;
+  const conn = $("conn"); conn.classList.remove("hidden"); conn.dataset.mode = S.connectionError ? "offline" : S.mode;
   const running = (g.nodes || []).some(n => n.state === "running"), t = Date.parse(m.updated_at);
   const stale = isFinite(t) && running && (Date.now() - t) / 60000 > STALE_MIN;
-  $("conn-text").replaceChildren(T("m_" + S.mode, {name:S.dir ? S.dir.name : ""}),
+  if (S.connectionError) $("conn-text").textContent = "连接中断 · 显示上次读取的数据";
+  else $("conn-text").replaceChildren(T("m_" + S.mode, {name:S.dir ? S.dir.name : ""}),
     stale ? el("span", {class:"stale", text:" · " + T("stale", {t:ago(m.updated_at).replace(/前$/, "")})}) : (m.updated_at ? " · " + T("updated", {t:ago(m.updated_at)}) : ""));
+  if (S.connectionError && S.dir) showReconnect(S.dir); else $("reconnect").classList.add("hidden");
   $("export").classList.remove("hidden"); $("settings-btn").classList.remove("hidden");
   const f = $("focus"), an = m.active_node_id && (g.nodes || []).find(n => n.id === m.active_node_id);
   if (an || m.focus) {
@@ -1007,15 +1062,15 @@ function renderChrome() {
     $("f-time").textContent = an && an.started_at ? ago(an.started_at) : "";
     f.onclick = () => an && select(an.id, true);
   } else f.classList.add("hidden");
-  const al = $("alerts"); al.replaceChildren();
-  if (S.parseError) al.append(el("div", {class:"alert"}, T("parse_err") + " ", el("code", {text:S.parseError})));
+  renderAlerts();
   const counts = Object.fromEntries(STATES.map(s => [s, 0])); for (const n of g.nodes || []) if (counts[n.state] != null) counts[n.state]++;
   const present = STATES.filter(s => counts[s]);
+  if (S.filterState && (!counts[S.filterState] || present.length < 2)) S.filterState = null;
   $("chips").replaceChildren(...(present.length > 1 ? [
     el("button", {class:"chip", type:"button", "aria-pressed":S.filterState ? "false" : "true", onclick:() => { S.filterState = null; renderChrome(); renderGraph(); }}, T("all"), el("b", {text:(g.nodes || []).length})),
     ...present.map(s => el("button", {class:"chip", type:"button", "aria-pressed":S.filterState === s ? "true" : "false",
       onclick:() => { S.filterState = S.filterState === s ? null : s; renderChrome(); renderGraph(); }}, el("span", {class:"sdot " + s}), T("st_" + s), el("b", {text:counts[s]})))]
-    : [el("span", {class:"ro", text:T("n_nodes", {n:(g.nodes || []).length}) + " · " + T("st_" + (present[0] || "queued"))})]));
+    : [el("span", {class:"ro", text:T("n_nodes", {n:g.nodes.length}) + (present.length ? " · " + T("st_" + present[0]) : "")})]));
   const V = verdicts();
   $("legend").replaceChildren(...Object.keys(V).map(k => el("span", null, el("span", {class:"sdot", style:`--tone:${themedColor(verdictHex(V[k]), isDark())}`}), verdictLabel(k))),
     el("span", {text:T("legend_follow")}));
@@ -1030,99 +1085,203 @@ function renderAll(force) {
   if (S.composer && S.composer.node && !M.byId.has(S.composer.node)) S.composer = null;   // its node is gone
   renderDetail();
   if (!S.composer || force) renderDock();   // never wipe a half-written mark on a poll
-  if (!S.fitted) { S.fitted = true; fit(); if (S.selected) centerOn(S.selected); }
+  if (!M.nodes.length) { S.fitted = false; S.view = {x:0, y:0, k:1}; applyView(); }
+  else if (!S.fitted) { S.fitted = true; fit(); if (S.selected) centerOn(S.selected); }
 }
 
 /* ---------- sources ---------- */
-function ingest(graphText, marksText, settingsText) {
+function checkVerdicts(v) {
+  if (!isRecord(v) || !Object.values(v).every(x => isRecord(x) && typeof x.label === "string")) throw new Error("verdicts 需要含 label 的分类对象");
+}
+function parseGraph(text) {
+  const g = JSON.parse(text);
+  if (!Array.isArray(g?.nodes)) throw new Error("nodes 必须是数组");
+  if (g.meta !== undefined && !isRecord(g.meta)) throw new Error("meta 必须是对象");
+  if (g.verdicts !== undefined) checkVerdicts(g.verdicts);
+  for (const key of ["edges", "log"]) {
+    if (g[key] !== undefined && !(Array.isArray(g[key]) && g[key].every(isRecord))) throw new Error(key + " 必须是对象数组");
+  }
+  const parents = new Map();
+  for (const [i, n] of g.nodes.entries()) {
+    const field = "nodes[" + i + "]";
+    if (!isRecord(n)) throw new Error(field + " 必须是对象");
+    if (typeof n.id !== "string" || !/^[A-Za-z0-9_.:-]+$/.test(n.id) || parents.has(n.id)) throw new Error(field + ".id 无效或重复");
+    if (typeof n.title !== "string" || !n.title.trim()) throw new Error(field + ".title 不能为空");
+    if (n.parent != null && typeof n.parent !== "string") throw new Error(field + ".parent 无效");
+    if (n.pin != null && !(Number.isFinite(n.pin.x) && Number.isFinite(n.pin.y))) throw new Error(field + ".pin 坐标无效");
+    parents.set(n.id, n.parent);
+  }
+  const checked = new Set();
+  for (const start of parents.keys()) {
+    if (checked.has(start)) continue;
+    const path = new Set();
+    for (let id = start; parents.has(id) && !checked.has(id); id = parents.get(id)) {
+      if (path.has(id)) throw new Error("节点 " + id + " 的 parent 形成循环");
+      path.add(id);
+    }
+    for (const id of path) checked.add(id);
+  }
+  return g;
+}
+function parseMarks(text) {
+  if (text == null) return {schema_version:1, marks:[]};
+  const doc = JSON.parse(text);
+  if (!Array.isArray(doc?.marks) || !doc.marks.every(m => isRecord(m) && typeof m.id === "string")) throw new Error("marks 必须是带 id 的标记数组");
+  return doc;
+}
+function parseSettings(text) {
+  if (text == null && (S.mode === "url" || S.mode === "files")) text = readPref(settingsKey());
+  if (text == null) return null;
+  const doc = JSON.parse(text);
+  checkVerdicts(doc?.verdicts);
+  return doc;
+}
+const parsers = {graph:parseGraph, marks:parseMarks, settings:parseSettings};
+function ingest(files) {
   let changed = false;
-  if (graphText != null && graphText !== S.sigG) {
-    S.sigG = graphText;
-    try { const g = JSON.parse(graphText); if (!g || !Array.isArray(g.nodes)) throw new Error("missing nodes[]"); S.graph = g; S.parseError = null; }
-    catch (e) { S.parseError = e.message; }
+  for (const [key, parse] of Object.entries(parsers)) {
+    if (files[key] === S.raw[key]) continue;
+    S.raw[key] = files[key];
+    try { S[key] = parse(files[key]); delete S.errors[key]; }
+    catch (e) { S.errors[key] = e.message; }
     changed = true;
   }
-  if (marksText !== undefined && marksText !== S.sigM) {
-    S.sigM = marksText;
-    try { const r = marksText ? JSON.parse(marksText) : null; S.marks = r && Array.isArray(r.marks) ? r : {schema_version:1, marks:[]}; } catch { /* keep last */ }
-    changed = true;
-  }
-  if (settingsText !== undefined && settingsText !== S.sigS) {
-    S.sigS = settingsText;
-    let src = settingsText;
-    if (!src && S.mode !== "folder" && S.graph) src = localStorage.getItem(settingsKey()) || "";   // read-only modes fall back to this browser
-    try { const r = src ? JSON.parse(src) : null; S.settings = r && r.verdicts ? r : null; } catch { /* keep last */ }
-    changed = true;
-  }
-  if (changed) { if (S.graph) renderAll(); else if (S.parseError) toast(T("parse_err") + " " + S.parseError); }
+  return changed;
 }
 async function readFileText(dir, name) {
   try { const fh = await dir.getFileHandle(name); return await (await fh.getFile()).text(); }
   catch (e) { if (e.name === "NotFoundError") return null; throw e; }
 }
-let pollTimer = null, pollFn = null;
-function startPolling(fn) { pollFn = fn; clearInterval(pollTimer); pollTimer = setInterval(() => { if (!document.hidden) fn().catch(() => {}); }, POLL_MS); }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && pollFn) pollFn().catch(() => {}); });
-async function pollFolder() {
-  const [g, m, s] = await Promise.all(["graph.json", "marks.json", "settings.json"].map(f => readFileText(S.dir, f)));
-  ingest(g, m ?? "", s ?? "");
+async function readTopic(read) {
+  const [graph, marks, settings] = await Promise.all(["graph", "marks", "settings"].map(key => read(key + ".json")));
+  if (graph == null) throw new Error(T("no_graph"));
+  return {graph, marks, settings};
 }
-async function connectFolder(dir) {
-  const g = await readFileText(dir, "graph.json");
-  if (g == null) { toast(T("no_graph")); return false; }
-  S.dir = dir; S.mode = "folder"; S.fitted = false; S.sigG = ""; S.sigM = null; S.sigS = null;
-  await pollFolder(); startPolling(pollFolder);
-  idb("put", dir).catch(() => {});
+// Competing opens follow the latest selection. The current topic keeps polling until a new graph is accepted.
+let currentSource = null, openRequest = 0, pollTimer = null, pollFn = null;
+function pollIfVisible() { if (!document.hidden) return pollFn?.(); }
+document.addEventListener("visibilitychange", pollIfVisible);
+function setPolling(fn) {
+  clearInterval(pollTimer);
+  let pending;
+  pollFn = fn && (() => {
+    if (!pending) pending = fn().finally(() => { pending = null; });
+    return pending;
+  });
+  if (pollFn) pollTimer = setInterval(pollIfVisible, POLL_MS);
+}
+async function refreshSource(source, read) {
+  try {
+    const files = await read();
+    if (source !== currentSource) return;
+    const recovered = !!S.connectionError;
+    S.connectionError = "";
+    if (ingest(files)) renderAll(); else if (recovered) renderChrome();
+  } catch (e) {
+    if (source !== currentSource) return;
+    S.connectionError = e.message;
+    renderChrome();
+  }
+}
+async function openSource(source, read, request) {
+  if (request !== openRequest) return false;
+  const live = source.mode === "folder" || source.mode === "url";
+  let files, graph;
+  try {
+    files = await read();
+    if (request !== openRequest) return false;
+    try { graph = parseGraph(files.graph); } catch (e) { throw new Error("graph.json · " + e.message); }
+  } catch (e) {
+    if (request !== openRequest) return false;
+    S.openError = "无法打开课题" + (S.graph ? "，仍显示「" + (S.graph.meta?.title || "原课题") + "」" : "") + "：" + e.message;
+    renderAlerts();
+    if (!currentSource) setPolling(live ? () => openSource(source, read, request) : null);
+    return false;
+  }
+  if (currentSource && location.hash) history.replaceState(null, "", location.href.split("#")[0]);
+  Object.assign(S, {mode:source.mode, dir:source.dir || null, src:source.src || null, graph, marks:parseMarks(null), settings:null,
+    raw:{graph:files.graph}, errors:{}, openError:"", connectionError:"", selected:currentSource ? null : S.selected,
+    filterState:null, query:"", composer:null, more:false, fitted:false});
+  currentSource = source;
+  $("search").value = ""; $("insp-scroll").scrollTop = 0;
+  if ($("settings").open) $("settings").close();
+  ingest(files);
+  setPolling(live ? () => refreshSource(source, read) : null);
+  renderAll(true);
+  if (source.dir) idb("put", source.dir).catch(() => {});
   return true;
+}
+function connectFolder(dir, request = ++openRequest) {
+  return openSource({mode:"folder", dir}, () => readTopic(name => readFileText(dir, name)), request);
 }
 async function openFolder() {
   if (!("showDirectoryPicker" in window)) { toast(T("w_nofsa")); return; }
-  try { await connectFolder(await window.showDirectoryPicker({id:"research-lineage", mode:"readwrite"})); }
-  catch (e) { if (e.name !== "AbortError") toast(e.message); }
+  const request = ++openRequest;
+  try { await connectFolder(await window.showDirectoryPicker({id:"research-lineage", mode:"readwrite"}), request); }
+  catch (e) { if (request === openRequest && e.name !== "AbortError") toast(e.message); }
 }
-async function connectUrl(src) {
-  S.mode = "url"; S.src = new URL(src, location.href); S.sigS = null;
-  const get = f => fetch(new URL(f, S.src), {cache:"no-store"}).then(r => r.ok ? r.text() : "").catch(() => "");
-  const pull = async () => {
-    const g = await fetch(S.src, {cache:"no-store"}).then(r => r.ok ? r.text() : Promise.reject(new Error(r.status + " " + S.src)));
-    const [m, s] = await Promise.all([get("marks.json"), get("settings.json")]);
-    ingest(g, m, s);
+function connectUrl(src, request = ++openRequest) {
+  const url = new URL(src, location.href);
+  const read = async name => {
+    const response = await fetch(name === "graph.json" ? url : new URL(name, url), {cache:"no-store"});
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(name + " · HTTP " + response.status);
+    return response.text();
   };
-  await pull(); startPolling(pull);
+  return openSource({mode:"url", src:url}, () => readTopic(read), request);
 }
-async function readFiles(files) {
-  let g = null, m = "", s = "";
-  for (const f of files) { const t = await f.text(); if (/marks/i.test(f.name)) m = t; else if (/settings/i.test(f.name)) s = t; else g = t; }
-  if (g == null) { toast(T("no_graph")); return; }
-  S.mode = "files"; S.fitted = false; S.sigS = null; ingest(g, m, s);
+function readFiles(files) {
+  return openSource({mode:"files"}, async () => {
+    const docs = {graph:null, marks:null, settings:null};
+    for (const f of files) {
+      const text = await f.text();
+      let key = /^(graph|marks|settings)\.json$/i.exec(f.name)?.[1].toLowerCase();
+      if (!key) {
+        let doc;
+        try { doc = JSON.parse(text); } catch (e) { throw new Error(f.name + " · " + e.message); }
+        const kinds = [];
+        if (Array.isArray(doc?.nodes)) kinds.push("graph");
+        if (Array.isArray(doc?.marks)) kinds.push("marks");
+        if (!Array.isArray(doc?.nodes) && isRecord(doc?.verdicts)) kinds.push("settings");
+        if (kinds.length !== 1) throw new Error(f.name + " 的文件类型无法确定");
+        key = kinds[0];
+      }
+      if (docs[key] !== null) throw new Error("重复的 " + key + " 文件：" + f.name);
+      docs[key] = text;
+    }
+    if (docs.graph === null) throw new Error(T("no_graph"));
+    return docs;
+  }, ++openRequest);
 }
 // marks.json: the page creates marks and edits or deletes only its own *open* ones; the agent only sets
 // status / reply / result_node_id / done_at. Both re-read the file right before writing.
 async function saveMark(change) {
-  const now = isoNow();
+  const now = isoNow(), source = currentSource;
   if (S.mode !== "folder") {
     if (change.op === "add") await copyText(JSON.stringify({...change.mark, status:"open", created_at:now}), T("copied"));
-    return change.op === "add";
+    return source === currentSource && change.op === "add";
   }
   try {
-    const fh = await S.dir.getFileHandle("marks.json", {create:true});
+    const fh = await source.dir.getFileHandle("marks.json", {create:true});
     const cur = await (await fh.getFile()).text();
-    let doc = {schema_version:1, marks:[]};
-    if (cur.trim()) { try { doc = JSON.parse(cur); if (!Array.isArray(doc.marks)) throw new Error("marks[] missing"); } catch (e) { toast(T("file_parse_err", {f:"marks.json"}) + " " + e.message); return false; } }
+    if (source !== currentSource) return false;
+    let doc;
+    try { doc = parseMarks(cur || null); } catch (e) { toast(T("file_parse_err", {f:"marks.json"}) + " " + e.message); return false; }
     if (change.op === "add") doc.marks.push({id:"mk-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,6), ...change.mark, status:"open", created_at:now});
     else {
       const i = doc.marks.findIndex(q => q.id === change.id);
-      if (i < 0 || doc.marks[i].status !== "open") { toast(T("gone")); S.composer = null; await pollFolder(); renderDock(); return false; }
+      if (i < 0 || doc.marks[i].status !== "open") { toast(T("gone")); S.composer = null; renderDock(); await pollFn?.(); return false; }
       if (change.op === "delete") doc.marks.splice(i, 1);
       else { const {title, text, derive_from} = change.mark; doc.marks[i] = {...doc.marks[i], ...change.mark, title, text, derive_from, updated_at:now}; }
     }
     const text = JSON.stringify(doc, null, 2) + "\n";
     const w = await fh.createWritable(); await w.write(text); await w.close();
-    S.marks = doc; S.sigM = text;
+    if (source !== currentSource) return false;
+    S.marks = doc; S.raw.marks = text; delete S.errors.marks; renderAlerts();
     toast(change.op === "delete" ? T("deleted") : T("saved"));
     if (change.op === "delete") { renderGraph(); renderDetail(); }
     return true;
-  } catch (e) { toast(e.message); return false; }
+  } catch (e) { if (source === currentSource) toast(e.message); return false; }
 }
 function download(name, text, type) {
   const u = URL.createObjectURL(new Blob([text], {type})), a = el("a", {href:u, download:name});
@@ -1141,12 +1300,32 @@ function idb(op, val) {
     const q = indexedDB.open("research-lineage", 1);
     q.onupgradeneeded = () => q.result.createObjectStore("kv");
     q.onerror = () => no(q.error);
-    q.onsuccess = () => { const tx = q.result.transaction("kv", op === "get" ? "readonly" : "readwrite"), st = tx.objectStore("kv");
-      const r = op === "get" ? st.get("dir") : st.put(val, "dir"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); };
+    q.onsuccess = () => {
+      const db = q.result;
+      try {
+        if (op === "put" && S.dir !== val) { ok(); return; }
+        const tx = db.transaction("kv", op === "get" ? "readonly" : "readwrite"), st = tx.objectStore("kv");
+        const r = op === "get" ? st.get("dir") : st.put(val, "dir");
+        tx.oncomplete = () => ok(r.result); tx.onabort = () => no(tx.error);
+      } catch (e) { no(e); } finally { db.close(); }
+    };
   });
 }
 
 /* ---------- welcome ---------- */
+function showReconnect(dir) {
+  const b = $("reconnect");
+  b.textContent = T("reconnect", {name:dir.name}); b.classList.remove("hidden");
+  b.onclick = async () => {
+    const request = ++openRequest;
+    try {
+      const permission = await dir.requestPermission({mode:"readwrite"});
+      if (request !== openRequest) return;
+      if (permission !== "granted") { toast(T("perm_denied")); return; }
+      if (S.dir === dir && pollFn) await pollFn(); else await connectFolder(dir, request);
+    } catch (e) { if (request === openRequest) toast(e.message); }
+  };
+}
 function renderWelcome() {
   $("welcome").classList.remove("hidden");
   $("w-title").textContent = T("w_title"); $("w-sub").textContent = T("w_sub");
@@ -1162,7 +1341,7 @@ $("open").onclick = openFolder; $("w-open").onclick = openFolder;
 $("w-files").onchange = e => readFiles([...e.target.files]);
 $("export").onclick = exportSnapshot;
 $("settings-btn").onclick = openSettings;
-$("theme").onclick = () => { localStorage.setItem("lineage-theme", isDark() ? "light" : "dark"); applyTheme(); renderAll(true); };
+$("theme").onclick = () => { writePref("lineage-theme", isDark() ? "light" : "dark"); applyTheme(); renderAll(true); };
 if (window.matchMedia) matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (themePref() === "auto") { applyTheme(); renderAll(true); } });
 $("search").oninput = e => { S.query = e.target.value.trim(); renderGraph(); };
 document.body.addEventListener("dragover", e => { e.preventDefault(); $("drop").classList.add("over"); });
@@ -1173,25 +1352,28 @@ window.__lineage = {connectFolder, state:S, poll:() => pollFn && pollFn(), theme
 
 (async function boot() {
   applyTheme();
-  const h = decodeURIComponent((location.hash.match(/node=([^&]+)/) || [])[1] || ""); if (h) S.selected = h;
+  try { S.selected = decodeURIComponent((location.hash.match(/node=([^&]+)/) || [])[1] || "") || null; } catch { /* ignore malformed deep links */ }
+  renderWelcome();
+  const request = ++openRequest;
   const embedded = $("graph-data").textContent.trim();
   if (embedded) {
     try {
-      const p = JSON.parse(embedded); S.mode = "snapshot";
-      ingest(JSON.stringify(p.graph), p.marks ? JSON.stringify(p.marks) : "", p.settings ? JSON.stringify(p.settings) : "");
-      $("open").classList.add("hidden"); return;
+      const p = JSON.parse(embedded);
+      const files = {graph:JSON.stringify(p.graph), marks:p.marks ? JSON.stringify(p.marks) : null, settings:p.settings ? JSON.stringify(p.settings) : null};
+      if (await openSource({mode:"snapshot"}, () => files, request)) $("open").classList.add("hidden");
+      return;
     } catch (e) { toast(e.message); }
   }
   const src = new URLSearchParams(location.search).get("src");
-  if (src) { try { await connectUrl(src); return; } catch (e) { toast(e.message); } }
-  renderWelcome();
+  if (src) { try { await connectUrl(src, request); } catch (e) { toast(e.message); } return; }
   if ("showDirectoryPicker" in window) {
     try {
       const dir = await idb("get");
-      if (dir) {
-        if (await dir.queryPermission({mode:"readwrite"}) === "granted") { if (await connectFolder(dir)) return; }
-        const b = $("reconnect"); b.textContent = T("reconnect", {name:dir.name}); b.classList.remove("hidden");
-        b.onclick = async () => { if (await dir.requestPermission({mode:"readwrite"}) === "granted") { b.classList.add("hidden"); await connectFolder(dir); } else toast(T("perm_denied")); };
+      if (dir && request === openRequest) {
+        const permission = await dir.queryPermission({mode:"readwrite"});
+        if (request !== openRequest) return;
+        if (permission === "granted" && await connectFolder(dir, request)) return;
+        if (request === openRequest) showReconnect(dir);
       }
     } catch { /* no stored handle */ }
   }

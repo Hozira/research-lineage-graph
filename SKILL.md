@@ -5,7 +5,7 @@ description: Keep a live bubble map of a research topic's explored directions (q
 
 # Research lineage graph
 
-A topic folder holds two JSON files and is opened in `viewer/index.html` (a single static page, no install):
+A topic folder holds `graph.json`, `marks.json`, and optional `settings.json`. Open it in `viewer/index.html` (a single static page).
 
 | File | Who writes what | Read by |
 |---|---|---|
@@ -43,21 +43,59 @@ Inheritance defaults to the edge it came from: a new direction made from node X 
 
 The viewer lays rounds out left to right with each round's branches fanned around it; clicking a bubble lights up everything it inherits from (parents and follow-ups, transitively) plus what it directly derives, and dims the rest.
 
+## Start a topic
+
+Read the existing files first. Create only missing files. For a new graph, replace the example title, question and direction with the user's wording, in their language. Set `updated_at` to the current time with its UTC offset.
+
+```json
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "Topic title", "question": "Research question",
+    "updated_at": "2026-12-03T09:00:00+08:00", "active_node_id": null, "focus": null
+  },
+  "nodes": [
+    {"id": "G0", "parent": null, "kind": "stage", "title": "First round", "state": "queued"},
+    {"id": "G0-1", "parent": "G0", "kind": "branch", "title": "First direction to explore", "state": "queued"}
+  ],
+  "edges": [], "log": []
+}
+```
+
+Initial `marks.json`
+
+```json
+{"schema_version": 1, "marks": []}
+```
+
+The following node fragment illustrates field shapes. Add actual values and links as results become available.
+
+```json
+{
+  "facts": [["Metric", "Value"]],
+  "checks": [{"title": "Check", "metrics": [["Sample size", "—"]], "text": "What was checked"}],
+  "tables": [{"title": "Results", "columns": ["Group", "Value"], "rows": [["A", null]]}],
+  "evidence": [{"path": "runs/example/result.csv", "label": "Result file"}]
+}
+```
+
+`facts` and `checks[].metrics` are arrays of two-string pairs. Use `"—"` for a missing display value. Each table needs a title, column names and rows of string, number or null cells. Each evidence link needs a real `path` or `url`. Include an optional `sha256` only when it was computed from that file.
+
 ## When to write graph.json
 
 Write on state transitions, not on every tool call:
 
-1. **Topic start**: create the folder, `graph.json` with a root `stage` node and `meta.question`, and `marks.json` = `{"schema_version":1,"marks":[]}`. Tell the user the folder path to open.
+1. **Topic start**: tell the user the folder path to open. Update existing nodes by their stable `id`.
 2. **Before starting a direction**: add the node (`queued`), or move it to `running` with `started_at`; set `meta.active_node_id` and a one-line `meta.focus` (the question you are answering now).
 3. **Long runs**: update `progress_note` occasionally (e.g. "fold 5 / 8") so the page shows life.
 4. **Result in hand**: `done` + `verdict` + `conclusion` + `facts` + `checks` + `evidence`.
    - `checks` is your verification evidence, in whatever shape the check needs: any number of checks, each with any number of `metrics` pairs, free `text` (line breaks kept), and its own `evidence` links. Do not pad to a fixed set of fields.
-   - `evidence` items are shown as hyperlinks: `{path}` relative to the topic folder (opened through the folder grant), or `{url}` for http(s)/file links, optional `label`, `sha256`, `note`. The page always adds a "+ evidence link" placeholder that lets the user mark the node `need_evidence`.
+   - `evidence` links use a path relative to the topic folder or an http(s)/file URL, with optional `label`, `sha256` and `note`.
    - A `pass` or `promising` verdict needs at least one evidence link; without one the verdict is not earned yet.
 5. **Dropping a direction**: `rejected` with the reason.
 6. **Need the user**: `blocked` with the question in `progress_note`.
 
-Every write: bump `meta.updated_at` (the page's heartbeat; it warns when a running topic goes quiet for 20 min) and append a short `log[]` entry (keep ~50).
+After each transition, point `meta.active_node_id` and `meta.focus` at the current running direction. Set both to `null` when none is running. On every graph write, advance `meta.updated_at` and append a short `log[]` entry (keep ~50).
 
 ## Scanning marks (each round)
 
@@ -72,12 +110,12 @@ At each checkpoint (start of a round, end of a step, before ending your turn) re
 | `ask` | answer in `reply` |
 | `reject` | if the node is running, finish the current step first, then mark it `rejected` |
 
-Then close the mark: **re-read `marks.json` right before writing**, change only that mark's `status` (`done`, or `declined` with the reason), `reply`, `result_node_id` (the node you created, so the page replaces its dashed ghost bubble) and `done_at`, and write it back at once. Never edit `kind`, `title`, `text`, `node_id` or other marks, and never delete marks; the page owns those. A mark that conflicts with an agreed protocol is still the user's call: confirm in chat before acting on it.
+Before creating nodes for `add_node`, `iterate` or `expand`, check the graph for the result of this mark. Reuse stable node IDs on retry. Save the graph first. Then **re-read `marks.json`** and, if the mark is still open, set only its `status` (`done` or `declined`), `reply`, `result_node_id` (when there is a result node) and `done_at`. Preserve all other marks and fields. Ask the user about marks that conflict with an agreed protocol.
 
 ## Writing JSON safely
 
-- Valid JSON only: no comments, no trailing commas, **no NaN / Infinity** (write `null` or a string such as `"—"`). Display numbers go in as strings (`"+0.605"`).
-- Write `graph.json` via a temp file and rename where your tools allow it. If a write is ever broken, the page keeps the last valid version and shows the parse error.
+- Write UTF-8 with a standard JSON serializer (in Python, `json.dumps(doc, ensure_ascii=False, allow_nan=False)`). JSON excludes comments, trailing commas, NaN and Infinity.
+- For both `graph.json` and `marks.json`, write a temporary file in the same directory and rename it over the target when supported. This workflow assumes one page and one turn-based agent. Re-reading before a write reduces the chance of overwriting a recent edit.
 - Keep large tables out: link the file in `evidence` and put only the numbers that decide the verdict in `facts` and `checks`.
 
 ## Viewer
