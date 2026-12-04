@@ -110,6 +110,8 @@ h1 { font:650 clamp(20px,2vw,26px)/1.2 var(--font); letter-spacing:-.02em }
 .canvas::before { content:""; position:absolute; inset:0; pointer-events:none; opacity:.55;
   background:radial-gradient(circle, var(--line-strong) 1px, transparent 1.2px) 0 0/22px 22px }
 .canvas.dragging { cursor:grabbing }
+/* 图谱区域用于点击、拖动；文字可在右侧详情中复制 */
+.canvas { -webkit-user-select:none; user-select:none }
 #world { position:absolute; left:0; top:0; transform-origin:0 0 }
 #empty-graph { position:absolute; inset:45% 12px auto; text-align:center; pointer-events:none }
 #edges { position:absolute; left:0; top:0; overflow:visible; pointer-events:none }
@@ -810,7 +812,7 @@ function deselect() {
 }
 (function wirePan() {
   const c = $("canvas"); let drag = null;
-  c.addEventListener("pointerdown", e => { if (e.button !== 0 || e.target.closest(".node,.zoom,.legend")) return; drag = {x:e.clientX, y:e.clientY, vx:S.view.x, vy:S.view.y, moved:false}; c.setPointerCapture(e.pointerId); c.classList.add("dragging"); });
+  c.addEventListener("pointerdown", e => { if (e.button !== 0 || e.target.closest(".node,.zoom,.legend")) return; e.preventDefault(); drag = {x:e.clientX, y:e.clientY, vx:S.view.x, vy:S.view.y, moved:false}; c.setPointerCapture(e.pointerId); c.classList.add("dragging"); });
   c.addEventListener("pointermove", e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx)+Math.abs(dy) > 3) drag.moved = true; S.view.x = drag.vx + dx; S.view.y = drag.vy + dy; applyView(); });
   c.addEventListener("pointerup", () => { if (drag && !drag.moved) deselect(); drag = null; c.classList.remove("dragging"); });   // a half-written mark stays in the dock
   c.addEventListener("pointercancel", () => { drag = null; c.classList.remove("dragging"); });
